@@ -51,7 +51,7 @@ export function resetProcessedMessages(): void {
 }
 
 // Clean up old entries periodically
-setInterval(() => {
+const messageCleanup = setInterval(() => {
   const now = Date.now();
   for (const [key, timestamp] of processedMessages.entries()) {
     if (now - timestamp > CACHE_TTL) {
@@ -59,6 +59,8 @@ setInterval(() => {
     }
   }
 }, 60 * 1000); // Clean every minute
+// Do not let this timer keep the process alive after shutdown
+messageCleanup.unref();
 
 // ============================================================================
 // TYPING INDICATOR
