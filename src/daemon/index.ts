@@ -603,7 +603,11 @@ export async function runDaemon(options?: DaemonOptions): Promise<void> {
     for (const { bot, stop } of bots) {
       try {
         stop();
-        await Promise.race([bot.stop(), Bun.sleep(5000)]);
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          bot.stop(),
+          new Promise((resolve) => { timeout = setTimeout(resolve, 5000); }),
+        ]).finally(() => clearTimeout(timeout));
       } catch (error) {
         logger.warn("Error stopping bot", error);
       }
