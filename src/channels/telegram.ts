@@ -543,6 +543,13 @@ export class TelegramStreamer {
 // ============================================================================
 
 /**
+ * The public part of a bot token (before the colon). Safe to log, unlike the rest.
+ */
+export function getBotId(botToken: string): string {
+  return botToken.match(/^\d+(?=:)/)?.[0] ?? "unknown";
+}
+
+/**
  * Create and start a Telegram bot that uses whitelist-based access control.
  */
 export async function startTelegramBot(
@@ -557,7 +564,7 @@ export async function startTelegramBot(
     agentId: agentId || "global",
     transcription: transcriptionConfig?.enabled || false,
     allowedUsers: allowedUsers?.length ?? 0,
-    botToken: botToken.substring(0, 20) + "...",
+    botId: getBotId(botToken),
   });
 
   // Register bot commands menu
@@ -938,7 +945,7 @@ export async function startTelegramSender(
 
   logger.info("Starting Telegram sender", {
     intervalSeconds,
-    botToken: botToken ? botToken.substring(0, 20) + "..." : "any",
+    botId: botToken ? getBotId(botToken) : "any",
   });
 
   const loop = async () => {

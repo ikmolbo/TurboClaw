@@ -71,7 +71,8 @@ export async function transcribeAudio(
 
     // Create form data
     const formData = new FormData();
-    formData.append("file", new Blob([audioBuffer]), audioPath);
+    // Telegram names voice notes .oga, which Groq rejects; the same audio is accepted as .ogg
+    formData.append("file", new Blob([audioBuffer]), audioPath.replace(/\.oga$/i, ".ogg"));
     formData.append("model", config.model);
 
     // Make request

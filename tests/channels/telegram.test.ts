@@ -654,3 +654,11 @@ describe("TelegramStreamer", () => {
     expect(timer).toBeNull();
   });
 });
+
+describe("getBotId()", () => {
+  test("returns only the public part of a bot token", async () => {
+    const { getBotId } = await import("../../src/channels/telegram");
+    expect(getBotId("123456:SECRET")).toBe("123456");
+    expect(getBotId("SECRET")).toBe("unknown");
+  });
+});

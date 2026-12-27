@@ -18,9 +18,9 @@ export interface ExecutionResult {
  * Model name mapping from shorthand to full model ID
  */
 const MODEL_MAP: Record<string, string> = {
-  opus: "claude-opus-4-6",
-  sonnet: "claude-sonnet-4-5-20250929",
-  haiku: "claude-haiku-4-5-20251001",
+  opus: "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
+  haiku: "claude-haiku-5-5",
 };
 
 /**

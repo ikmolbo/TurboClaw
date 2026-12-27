@@ -157,6 +157,20 @@ export function readInterruptSignal(agentId: string, interruptDir?: string): str
 }
 
 // ============================================================================
+// FAILURE REPLIES
+// ============================================================================
+
+/**
+ * Text sent to the user when Claude fails without producing any output,
+ * so a failed message never just goes unanswered.
+ */
+export function failureMessage(error?: string): string {
+  const [firstLine = ""] = (error ?? "").trim().split("\n");
+  const reason = firstLine.slice(0, 200);
+  return `Sorry, something went wrong and I couldn't reply.${reason ? ` Reason: ${reason}` : ""}`;
+}
+
+// ============================================================================
 // MESSAGE HANDLER
 // ============================================================================
 
@@ -287,15 +301,22 @@ export async function handleMessage(
           if (!result.success) {
             logger.error("Claude execution failed", { agentId, exitCode: result.exitCode, error: result.error });
           }
-          const output = result.output || "";
+          const output = result.output || (result.success ? "" : failureMessage(result.error));
           if (streamer) {
             await streamer.finalize(output);
           }
           resolve();
         },
-        onError: (error: Error) => {
+        onError: async (error: Error) => {
           options?.activeExecutions?.delete(agentId);
           logger.error("Executor error", error);
+          if (streamer) {
+            try {
+              await streamer.finalize(failureMessage(error.message));
+            } catch (err) {
+              logger.warn("Failed to send error reply", { err });
+            }
+          }
           resolve();
         },
       },
@@ -577,9 +598,12 @@ export async function runDaemon(options?: DaemonOptions): Promise<void> {
     }
 
     // Stop all bots
-    for (const { stop } of bots) {
+    // bot.stop() ends long polling; without it the open connection keeps the
+    // process alive after shutdown.
+    for (const { bot, stop } of bots) {
       try {
         stop();
+        await Promise.race([bot.stop(), Bun.sleep(5000)]);
       } catch (error) {
         logger.warn("Error stopping bot", error);
       }

@@ -403,15 +403,15 @@ describe("Configuration System", () => {
 
   describe("Model Shorthand Expansion", () => {
     it("should expand opus to full model ID", () => {
-      expect(expandModelShorthand("opus")).toBe("claude-opus-4-6");
+      expect(expandModelShorthand("opus")).toBe("claude-opus-5-6");
     });
 
     it("should expand sonnet to full model ID", () => {
-      expect(expandModelShorthand("sonnet")).toBe("claude-sonnet-4-5-20250929");
+      expect(expandModelShorthand("sonnet")).toBe("claude-sonnet-5-6");
     });
 
     it("should expand haiku to full model ID", () => {
-      expect(expandModelShorthand("haiku")).toBe("claude-haiku-4-5-20251001");
+      expect(expandModelShorthand("haiku")).toBe("claude-haiku-5-5");
     });
 
     it("should pass through full model IDs unchanged", () => {
@@ -421,9 +421,9 @@ describe("Configuration System", () => {
     });
 
     it("should be case-insensitive for shortcuts", () => {
-      expect(expandModelShorthand("OPUS")).toBe("claude-opus-4-6");
-      expect(expandModelShorthand("Sonnet")).toBe("claude-sonnet-4-5-20250929");
-      expect(expandModelShorthand("HAIKU")).toBe("claude-haiku-4-5-20251001");
+      expect(expandModelShorthand("OPUS")).toBe("claude-opus-5-6");
+      expect(expandModelShorthand("Sonnet")).toBe("claude-sonnet-5-6");
+      expect(expandModelShorthand("HAIKU")).toBe("claude-haiku-5-5");
     });
   });
 
@@ -550,9 +550,9 @@ describe("Configuration System", () => {
       writeFileSync(TEST_CONFIG_PATH, yaml.stringify(config));
 
       const loaded = await loadConfig(TEST_CONFIG_PATH);
-      expect(loaded.agents.opus_agent.model).toBe("claude-opus-4-6");
-      expect(loaded.agents.sonnet_agent.model).toBe("claude-sonnet-4-5-20250929");
-      expect(loaded.agents.haiku_agent.model).toBe("claude-haiku-4-5-20251001");
+      expect(loaded.agents.opus_agent.model).toBe("claude-opus-5-6");
+      expect(loaded.agents.sonnet_agent.model).toBe("claude-sonnet-5-6");
+      expect(loaded.agents.haiku_agent.model).toBe("claude-haiku-5-5");
     });
 
     it("should throw error for missing config file", async () => {
