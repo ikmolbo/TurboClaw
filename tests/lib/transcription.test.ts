@@ -535,3 +535,35 @@ describe("HTTP error handling", () => {
     ).rejects.toThrow("Network unreachable");
   });
 });
+
+// ============================================================================
+// TELEGRAM VOICE NOTES
+// ============================================================================
+
+describe("Telegram voice notes", () => {
+  test("uploads .oga files with an .ogg name, which Groq requires", async () => {
+    const ogaPath = path.join(os.tmpdir(), "test-voice-note.oga");
+    fs.writeFileSync(ogaPath, "dummy audio data");
+    const originalFetch = globalThis.fetch;
+    let uploadedName = "";
+    globalThis.fetch = (async (_url: any, init: any) => {
+      uploadedName = (init.body.get("file") as File).name;
+      return makeMockResponse({ text: "hello" });
+    }) as any;
+
+    try {
+      await transcribeAudio(ogaPath, {
+        enabled: true,
+        base_url: "https://api.groq.com/openai/v1",
+        api_key: "test-key",
+        model: "whisper-large-v3-turbo",
+        retain_audio: false,
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (fs.existsSync(ogaPath)) fs.unlinkSync(ogaPath);
+    }
+
+    expect(uploadedName.endsWith(".ogg")).toBe(true);
+  });
+});

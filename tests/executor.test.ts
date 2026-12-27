@@ -225,9 +225,9 @@ describe("executor — executePrompt()", () => {
   });
 
   // -------------------------------------------------------------------------
-  // 6. Model mapping: "opus" → "claude-opus-4-6"
+  // 6. Model mapping: "opus" → "claude-opus-5-6"
   // -------------------------------------------------------------------------
-  test("maps model shorthand 'opus' to claude-opus-4-6 via ANTHROPIC_MODEL env", async () => {
+  test("maps model shorthand 'opus' to claude-opus-5-6 via ANTHROPIC_MODEL env", async () => {
     spawnMock.mockImplementationOnce((_cmd, args, options) => {
       const proc = makeFakeProc();
       lastSpawnArgs = args;
@@ -241,13 +241,13 @@ describe("executor — executePrompt()", () => {
       config: makeConfig("opus"),
     });
 
-    expect(lastSpawnOptions.env?.ANTHROPIC_MODEL).toBe("claude-opus-4-6");
+    expect(lastSpawnOptions.env?.ANTHROPIC_MODEL).toBe("claude-opus-5-6");
   });
 
   // -------------------------------------------------------------------------
-  // 7. Model mapping: "sonnet" → "claude-sonnet-4-5-20250929"
+  // 7. Model mapping: "sonnet" → "claude-sonnet-5-6"
   // -------------------------------------------------------------------------
-  test("maps model shorthand 'sonnet' to claude-sonnet-4-5-20250929 via ANTHROPIC_MODEL env", async () => {
+  test("maps model shorthand 'sonnet' to claude-sonnet-5-6 via ANTHROPIC_MODEL env", async () => {
     spawnMock.mockImplementationOnce((_cmd, args, options) => {
       const proc = makeFakeProc();
       lastSpawnArgs = args;
@@ -261,13 +261,13 @@ describe("executor — executePrompt()", () => {
       config: makeConfig("sonnet"),
     });
 
-    expect(lastSpawnOptions.env?.ANTHROPIC_MODEL).toBe("claude-sonnet-4-5-20250929");
+    expect(lastSpawnOptions.env?.ANTHROPIC_MODEL).toBe("claude-sonnet-5-6");
   });
 
   // -------------------------------------------------------------------------
-  // 8. Model mapping: "haiku" → "claude-haiku-4-5-20251001"
+  // 8. Model mapping: "haiku" → "claude-haiku-5-5"
   // -------------------------------------------------------------------------
-  test("maps model shorthand 'haiku' to claude-haiku-4-5-20251001 via ANTHROPIC_MODEL env", async () => {
+  test("maps model shorthand 'haiku' to claude-haiku-5-5 via ANTHROPIC_MODEL env", async () => {
     spawnMock.mockImplementationOnce((_cmd, args, options) => {
       const proc = makeFakeProc();
       lastSpawnArgs = args;
@@ -281,7 +281,7 @@ describe("executor — executePrompt()", () => {
       config: makeConfig("haiku"),
     });
 
-    expect(lastSpawnOptions.env?.ANTHROPIC_MODEL).toBe("claude-haiku-4-5-20251001");
+    expect(lastSpawnOptions.env?.ANTHROPIC_MODEL).toBe("claude-haiku-5-5");
   });
 
   // -------------------------------------------------------------------------

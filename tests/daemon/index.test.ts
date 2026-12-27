@@ -99,13 +99,15 @@ class InstrumentedTelegramStreamer extends RealTelegramStreamer {
   }
 }
 
+const botStopMock = mock(async () => {});
+
 mock.module("../../src/channels/telegram", () => ({
   // Spread all real exports so other test files that import from this module
   // (e.g., telegram.test.ts) still see the full public API.
   ...realTelegramModule,
   // Override only what the daemon tests need to mock:
   TelegramStreamer: InstrumentedTelegramStreamer,
-  startTelegramBot: mock(async () => ({ api: {}, token: "fake-token" })),
+  startTelegramBot: mock(async () => ({ api: {}, token: "fake-token", stop: botStopMock })),
   startTelegramSender: mock(async () => () => {}),
 }));
 
@@ -1054,6 +1056,82 @@ describe("handleMessage() — heartbeat non-streaming path", () => {
 
     await handleMessage(message, config, { queueDir: tmpDir });
     expect(telegramStreamerInstances.length).toBe(0);
+  });
+});
+
+// ============================================================================
+// Failure replies — a failed run must not go unanswered
+// ============================================================================
+
+describe("handleMessage() — failure replies", () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = makeTempDir("failure");
+    telegramStreamerInstances = [];
+  });
+
+  afterEach(() => {
+    if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true });
+  });
+
+  async function runWith(finish: (callbacks: any) => void): Promise<string[]> {
+    executePromptStreamingMock.mockImplementationOnce((_w: string, _m: string, callbacks: any) => {
+      setImmediate(() => finish(callbacks));
+      return fakeHandle;
+    });
+    const message = makeIncomingMessage({ agentId: "agent1", channel: "telegram", senderId: "42" });
+    await handleMessage(message, makeTelegramConfig("agent1"), { queueDir: tmpDir });
+    return telegramStreamerInstances[0].finalizeCalls;
+  }
+
+  test("tells the user when Claude fails with no output", async () => {
+    const calls = await runWith((cb) =>
+      cb.onComplete({ success: false, output: "", error: "Not logged in\nstack", exitCode: 1 })
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("Not logged in");
+    expect(calls[0]).not.toContain("stack");
+  });
+
+  test("keeps Claude's own output when it fails with output", async () => {
+    const calls = await runWith((cb) =>
+      cb.onComplete({ success: false, output: "Usage limit reached", error: "x", exitCode: 1 })
+    );
+    expect(calls).toEqual(["Usage limit reached"]);
+  });
+
+  test("tells the user when Claude cannot be started", async () => {
+    const calls = await runWith((cb) => cb.onError(new Error("spawn claude ENOENT")));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("spawn claude ENOENT");
+  });
+});
+
+describe("runDaemon() — shutdown", () => {
+  test("stops bot polling on SIGTERM so the process can exit", async () => {
+    const tmpDir = makeTempDir("shutdown");
+    const configPath = path.join(tmpDir, "config.json");
+    const config = makeTelegramConfig("agent1");
+    config.agents["agent1"].heartbeat = { interval: false };
+    fs.writeFileSync(configPath, JSON.stringify(config));
+    botStopMock.mockClear();
+
+    const daemon = runDaemon({
+      configPath,
+      baseDir: tmpDir,
+      queueDir: path.join(tmpDir, "queue"),
+      tasksDir: path.join(tmpDir, "tasks"),
+      pidFile: path.join(tmpDir, "daemon.pid"),
+      resetDir: path.join(tmpDir, "reset"),
+      interruptDir: path.join(tmpDir, "interrupt"),
+    });
+    await Bun.sleep(300);
+    process.emit("SIGTERM" as any);
+    await daemon;
+
+    expect(botStopMock).toHaveBeenCalledTimes(1);
+    fs.rmSync(tmpDir, { recursive: true });
   });
 });
 
