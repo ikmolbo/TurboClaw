@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import Confirm from '#lib/app/Confirm.svelte';
+	import MemoryView from '#lib/app/MemoryView.svelte';
 	import FolderDialog from '#lib/app/FolderDialog.svelte';
 	import Page from '#lib/app/Page.svelte';
 	import Pick from '#lib/app/Pick.svelte';
@@ -21,7 +22,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 
 	/** `agent` is missing for a new one. */
-	let { agent, files, reload, tab = $bindable('basics'), file = $bindable('instructions') }: { agent?: Agent; files: AgentFiles; reload: () => void; tab?: string; file?: AgentFile } = $props();
+	let { agent, files, logs = [], reload, tab = $bindable('basics'), file = $bindable('instructions') }: { agent?: Agent; files: AgentFiles; logs?: string[]; reload: () => void; tab?: string; file?: AgentFile } = $props();
 	const s = $derived(live.state!);
 	const now = $derived(s.agents.find((a) => a.id === agent?.id));
 
@@ -120,6 +121,7 @@
 				<Tabs.Trigger value="skills">Skills</Tabs.Trigger>
 				<Tabs.Trigger value="mcp">MCP servers</Tabs.Trigger>
 				<Tabs.Trigger value="files">Instructions</Tabs.Trigger>
+				{#if agent}<Tabs.Trigger value="memory">Memory</Tabs.Trigger>{/if}
 			</Tabs.List>
 		</div>
 		<Tabs.Content value="basics">
@@ -163,11 +165,16 @@
 		</Tabs.Content>
 		<Tabs.Content value="files" class="flex flex-col gap-4">
 			<div class="flex flex-wrap gap-2" role="group" aria-label="File">
-				{#each (agent ? ['instructions', 'heartbeat', 'memories'] : ['instructions', 'heartbeat']) as AgentFile[] as key (key)}<Button size="sm" variant={file === key ? 'secondary' : 'ghost'} aria-pressed={file === key} onclick={() => (file = key)}>{files[key].name}</Button>{/each}
+				{#each ['instructions', 'heartbeat'] as AgentFile[] as key (key)}<Button size="sm" variant={file === key ? 'secondary' : 'ghost'} aria-pressed={file === key} onclick={() => (file = key)}>{files[key].name}</Button>{/each}
 			</div>
-			{#if file === 'memories' && agent?.memory === 'shared'}<p class="text-muted-foreground text-sm">These memories are shared with other agents.</p>{/if}
 			<Textarea class="min-h-96 font-mono" aria-label={files[file].name} spellcheck={false} bind:value={draft.texts[file]} />
 		</Tabs.Content>
+		{#if agent}
+			<Tabs.Content value="memory" class="flex flex-col gap-4">
+				{#if agent.memory === 'shared'}<p class="text-muted-foreground text-sm">This is the <a class="underline" href={resolve('/memory')}>shared memory</a>, so an edit reaches every agent that uses it.</p>{/if}
+				<MemoryView agent={agent.id} {logs} bind:text={draft.texts.memories} />
+			</Tabs.Content>
+		{/if}
 	</Tabs.Root>
 </Page>
 

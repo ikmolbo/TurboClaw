@@ -184,7 +184,7 @@ cd dashboard && bun install && bun run build
 | Home | See problems, what each agent is doing, and which jobs run next |
 | Activity | Look through every run and check: the request, each step, the reply and the tokens used |
 | Jobs | Add, edit, pause, test and run scheduled jobs |
-| Agents | Create, edit, duplicate and delete agents: model, bot, skills, MCP servers, instructions and memories |
+| Agents | Create, edit, duplicate and delete agents: model, bot, skills, MCP servers, instructions and memory, including daily logs |
 | Skills | Edit skills in one place, add skill folders, and share copies that sit in agents' own folders |
 | MCP servers | Add servers, test them, and choose which agents use them |
 | Settings | Set defaults, keys, voice messages and who can message your bots, edit the settings file, and undo changes |

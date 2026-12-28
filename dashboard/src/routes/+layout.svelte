@@ -25,7 +25,7 @@
 		const { pathname, search, hash } = location;
 		if (pathname === resolve('/') && pathname !== '/') replaceState(pathname.slice(0, -1) + search + hash, page.state);
 	});
-	const names: Record<string, string> = { '/': 'Home', '/activity': 'Activity', '/jobs': 'Jobs', '/agent': 'Agents', '/mcp': 'MCP servers', '/skills': 'Skills', '/settings': 'Settings' };
+	const names: Record<string, string> = { '/': 'Home', '/activity': 'Activity', '/jobs': 'Jobs', '/agent': 'Agents', '/mcp': 'MCP servers', '/skills': 'Skills', '/memory': 'Shared memory', '/settings': 'Settings' };
 	const id = $derived(page.params.id);
 	const parent = $derived(page.route.id === '/[id]' ? { name: 'Agents', url: resolve('/agent') } : page.route.id === '/skills/[id]' ? { name: 'Skills', url: resolve('/skills') } : null);
 	const here = $derived(

@@ -197,6 +197,31 @@ describe("agents", () => {
     fs.rmSync(project, { recursive: true });
   });
 
+  test("memories can be read, and only from the memory folder", async () => {
+    expect((await state()).sharedMemory).toBe(null);
+    const own = path.join(workspace("sam"), "memory");
+    for (const [file, content] of [["MEMORY.md", "long"], ["daily/2026-12-27.md", "older"], ["daily/2026-12-28.md", "newer"], ["archive/2026-11-02.md", "oldest"], ["secret.md", "no"]]) {
+      fs.mkdirSync(path.dirname(path.join(own, file!)), { recursive: true });
+      fs.writeFileSync(path.join(own, file!), content!);
+    }
+    const { body } = await call("GET", "memory?agent=sam");
+    expect([body.file.text, body.logs]).toEqual(["long", ["daily/2026-12-28.md", "daily/2026-12-27.md", "archive/2026-11-02.md"]]);
+    const log = (p: string) => call("GET", `memory-log?agent=sam&path=${encodeURIComponent(p)}`);
+    expect((await log("daily/2026-12-28.md")).body.text).toBe("newer");
+    for (const p of ["daily/../secret.md", "secret.md", "../../../config.yaml", ""]) expect((await log(p)).status).toBe(404);
+  });
+
+  test("the shared memory can be read, edited and undone", async () => {
+    await call("PUT", "agents/sam", await agentInput("sam", { memory: "shared" }));
+    expect((await state()).sharedMemory).toEqual({ folder: "~/.turboclaw/workspaces/shared", usedBy: ["sam"] });
+    const { file } = (await call("GET", "memory")).body;
+    const { undo } = (await call("PUT", "memory", { text: "ours", hash: file.hash })).body;
+    expect((await call("GET", "memory?agent=sam")).body.file.text).toBe("ours");
+    expect((await call("PUT", "memory", { text: "late", hash: file.hash })).status).toBe(409);
+    await call("POST", `undo/${undo}`, {});
+    expect((await call("GET", "memory")).body.file.text).toBe(file.text);
+  });
+
   test("switching to shared memory keeps its own memories for later", async () => {
     fs.mkdirSync(path.join(workspace("sam"), "memory"));
     fs.writeFileSync(path.join(workspace("sam"), "memory", "MEMORY.md"), "mine");
