@@ -443,6 +443,9 @@ export class TelegramStreamer {
     this.toolLines.push(formatToolStatus(name, input));
     this.toolsDirty = true;
 
+    // Nobody to show it to. finalize() reports this
+    if (!this.bot) return;
+
     // Flush immediately so the user sees each tool call right away
     this.flush().catch((err) => {
       logger.error("TelegramStreamer flush error", err);
@@ -487,6 +490,8 @@ export class TelegramStreamer {
    *  2. Delete the streaming message (if one was sent).
    *  3. Send the full final output (split into chunks), with Markdown parse mode,
    *     falling back to plain text if Markdown parsing fails.
+   *
+   * Throws if the output can't be sent, so callers must catch it.
    */
   async finalize(fullOutput: string): Promise<void> {
     // Stop the throttle timer
@@ -513,6 +518,8 @@ export class TelegramStreamer {
       logger.warn("finalize called with empty output — skipping send", { chatId: this.chatId });
       return;
     }
+
+    if (!this.bot) throw new Error("its Telegram bot isn’t connected");
 
     const chunks = formatTelegramResponse(fullOutput);
     for (let i = 0; i < chunks.length; i++) {
@@ -552,15 +559,25 @@ export function getBotId(botToken: string): string {
 }
 
 /**
+ * A bot that isn't running yet. TELEGRAM_API_ROOT points it at a self-hosted
+ * Bot API server instead of Telegram's own.
+ */
+export function createBot(botToken: string): Bot {
+  const apiRoot = process.env.TELEGRAM_API_ROOT;
+  return new Bot(botToken, apiRoot ? { client: { apiRoot } } : undefined);
+}
+
+/**
  * Create and start a Telegram bot that uses whitelist-based access control.
  */
 export async function startTelegramBot(
   botToken: string,
   agentId?: string,
   transcriptionConfig?: TranscriptionConfig,
-  allowedUsers?: number[]
+  allowedUsers?: number[],
+  events?: { onStart?: (username: string) => void; onStop?: (error: unknown) => void }
 ): Promise<Bot> {
-  const bot = new Bot(botToken);
+  const bot = createBot(botToken);
 
   logger.info("Starting Telegram bot", {
     agentId: agentId || "global",
@@ -573,7 +590,7 @@ export async function startTelegramBot(
   await bot.api.setMyCommands([
     { command: "reset", description: "Reset context for an agent" },
     { command: "interrupt", description: "Interrupt agent" },
-  ]);
+  ], undefined, AbortSignal.timeout(10_000) as any);
 
   // Handle /reset command
   bot.command("reset", async (ctx: Context) => {
@@ -926,9 +943,11 @@ export async function startTelegramBot(
         username: botInfo.username,
         agentId: agentId || "global",
       });
+      events?.onStart?.(botInfo.username);
     },
   }).catch((error) => {
     logger.error(`Telegram bot failed (agent: ${agentId || "global"}) — check bot token`, error);
+    events?.onStop?.(error);
   });
 
   return bot;

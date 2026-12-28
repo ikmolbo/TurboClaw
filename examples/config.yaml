@@ -17,9 +17,11 @@ workspace:
 #   LINEAR_API_KEY: "lin_api_..."
 
 providers:
-  anthropic:
-    # api_key: sk-ant-...       # or use ANTHROPIC_API_KEY env var
-    # base_url: https://...     # optional custom endpoint
+  anthropic: {}                 # uses your Claude Code sign-in, or ANTHROPIC_API_KEY
+  # To set a key or address here instead:
+  # anthropic:
+  #   api_key: sk-ant-...
+  #   base_url: https://...
 
 agents:
   coder:
@@ -32,6 +34,8 @@ agents:
       # active_hours: "07:00-22:00"  # optional: only fire heartbeats during these hours (local time)
       telegram_chat_id: 123456789  # user/group ID where heartbeat replies are sent
     memory_mode: isolated       # shared or isolated
+    # about: Writes and reviews code   # shown in the dashboard
+    # mcp_servers: [calendar]          # names from mcp_servers below
     telegram:
       bot_token: "123456:ABC..."
 
@@ -42,3 +46,29 @@ agents:
 #   provider: openai            # must match a key in providers above
 #   model: whisper-1
 #   retain_audio: false
+
+# Time zone for job schedules (default: UTC)
+# timezone: Europe/London
+
+# How long activity is kept, in days
+# history_days: 90
+
+# Model picked for new agents in the dashboard
+# default_model: sonnet
+
+# Web dashboard, at http://localhost:4280/agents. It has no login: see the README
+# before letting other devices open it.
+# dashboard:
+#   enabled: true
+#   port: 4280
+#   host: 127.0.0.1
+#   allowed_hosts: []           # other names it may be opened by, e.g. pi.example.com
+
+# MCP servers. Agents get the ones named in their own mcp_servers list.
+# mcp_servers:
+#   calendar:
+#     about: Meetings and free times
+#     command: npx              # or "url: https://..." for a remote server
+#     args: [-y, some-calendar-server]
+#     env:
+#       CALENDAR_KEY: "..."

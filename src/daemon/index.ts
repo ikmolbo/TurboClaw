@@ -22,12 +22,11 @@ import {
   initializeQueue,
   type IncomingMessage,
 } from "../lib/queue";
-import { executePrompt, executePromptStreaming, type StreamingHandle } from "../agents/executor";
-import {
-  TelegramStreamer,
-  startTelegramBot,
-  startTelegramSender,
-} from "../channels/telegram";
+import { executePrompt, executePromptStreaming, type McpStatuses, type StreamingHandle } from "../agents/executor";
+import { TelegramStreamer } from "../channels/telegram";
+import { Bots } from "../channels/bots";
+import { describeStep, History, type Run } from "../lib/history";
+import { stopCommands } from "../lib/processes";
 import { getOrCreateSessionId, readSessionId, writeSessionId } from "../lib/sessions";
 import { processTasksNonBlocking } from "../scheduler/index";
 import path from "path";
@@ -175,6 +174,26 @@ export function failureMessage(error?: string): string {
 // ============================================================================
 
 /**
+ * Send an agent's reply. Telegram being unreachable, or the agent having no bot,
+ * must never stop the daemon: it returns what went wrong instead, if anything.
+ */
+async function deliver(streamer: InstanceType<typeof TelegramStreamer> | null, output: string): Promise<string | undefined> {
+  try {
+    await streamer?.finalize(output);
+  } catch (err) {
+    logger.error("Could not send the reply", err);
+    return `The answer couldn’t be sent: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+/** What started a run, for the activity record. */
+function runSource(message: IncomingMessage): Run["source"] {
+  if (message.sender === "heartbeat") return "heartbeat";
+  if (message.sender === "scheduler") return "job";
+  return message.channel === "telegram" ? "message" : "other";
+}
+
+/**
  * Handle an incoming message by dispatching it to the appropriate agent
  * via executePromptStreaming. Returns a Promise that resolves when the
  * execution completes (onComplete or onError is called).
@@ -188,6 +207,8 @@ export async function handleMessage(
     bot?: any;
     activeExecutions?: Map<string, { handle: StreamingHandle; sessionId: string }>;
     interruptedAgents?: Set<string>;
+    history?: History;
+    onMcpStatus?: (agentId: string, servers: McpStatuses) => void;
   }
 ): Promise<void> {
   const agentId = message.agentId;
@@ -238,10 +259,28 @@ export async function handleMessage(
 
   const execOptions = { agentId, config, reset: shouldReset, sessionId, isNewSession };
 
+  const run = options?.history?.start({
+    agentId,
+    source: runSource(message),
+    jobId: message.jobId,
+    jobName: message.jobName,
+    request: message.message,
+  });
+
   // Heartbeat messages use non-streaming execution (no tool-call UI needed)
   if (message.sender === "heartbeat") {
-    const result = await executePrompt(workingDirectory, message.message, execOptions);
+    const result = await executePrompt(workingDirectory, message.message, {
+      ...execOptions,
+      onStart: (handle) => options?.activeExecutions?.set(agentId, { handle, sessionId }),
+    });
+    options?.activeExecutions?.delete(agentId);
     const output = result.output || "";
+    if (options?.interruptedAgents?.delete(agentId)) {
+      run?.end({ status: "stopped", reply: output });
+      logger.info("Heartbeat interrupted", { agentId });
+      return;
+    }
+    let undelivered: string | undefined;
     // Strip ANSI escape codes and check if output is just HEARTBEAT_OK
     const cleaned = output.replace(/\x1B\[[0-9;]*[a-zA-Z]/g, "").trim();
     if (cleaned === "HEARTBEAT_OK") {
@@ -249,10 +288,11 @@ export async function handleMessage(
     } else if (message.channel === "telegram") {
       const chatId = parseInt(message.senderId as string);
       const streamer = new TelegramStreamer(options?.bot ?? null, chatId, agentId, sessionId);
-      await streamer.finalize(output);
+      undelivered = await deliver(streamer, output);
     } else {
       logger.info("Heartbeat response (no telegram channel)", { agentId, output: output.substring(0, 100) });
     }
+    run?.end({ status: result.success && !undelivered ? "ok" : "failed", reply: output, error: result.error || undelivered });
     return;
   }
 
@@ -273,7 +313,9 @@ export async function handleMessage(
             streamer.appendChunk(chunk);
           }
         },
+        onMcpStatus: (servers) => options?.onMcpStatus?.(agentId, servers),
         onToolUse: (tool) => {
+          run?.step(describeStep(tool.name, tool.input));
           if (streamer) {
             streamer.appendToolUse(tool.name, tool.input);
           }
@@ -284,9 +326,10 @@ export async function handleMessage(
           // If this agent was interrupted, clean up and send "Interrupted." instead
           if (options?.interruptedAgents?.has(agentId)) {
             options.interruptedAgents.delete(agentId);
+            run?.end({ status: "stopped", reply: result.output, usage: result.usage });
             logger.info("Execution interrupted", { agentId });
             if (streamer) {
-              await streamer.finalize("");
+              await deliver(streamer, "");
               const chatId = parseInt(message.senderId as string);
               try {
                 await options?.bot?.api.sendMessage(chatId, "Interrupted.");
@@ -302,21 +345,21 @@ export async function handleMessage(
             logger.error("Claude execution failed", { agentId, exitCode: result.exitCode, error: result.error });
           }
           const output = result.output || (result.success ? "" : failureMessage(result.error));
-          if (streamer) {
-            await streamer.finalize(output);
-          }
+          const undelivered = await deliver(streamer, output);
+          run?.end({
+            status: result.success && !undelivered ? "ok" : "failed",
+            reply: result.output,
+            // Claude often explains a failure in its output and leaves stderr empty
+            error: result.success ? undelivered : (result.error !== "Claude execution failed" && result.error) || result.output || result.error,
+            usage: result.usage,
+          });
           resolve();
         },
         onError: async (error: Error) => {
           options?.activeExecutions?.delete(agentId);
+          run?.end({ status: "failed", error: error.message });
           logger.error("Executor error", error);
-          if (streamer) {
-            try {
-              await streamer.finalize(failureMessage(error.message));
-            } catch (err) {
-              logger.warn("Failed to send error reply", { err });
-            }
-          }
+          await deliver(streamer, failureMessage(error.message));
           resolve();
         },
       },
@@ -345,11 +388,13 @@ export async function handleMessage(
  *    a. _onStart hook
  *    b. Load config
  *    c. Initialize queue
- *    d. Start Telegram bots
- *    e. If no bots, run one scheduler tick and return
+ *    d. Start Telegram bots, and the web dashboard if it is on
+ *    e. If neither is running, run one scheduler tick and return
  *    f. Otherwise run main polling loop
+ *
+ * Resolves with "restart" if it was asked to restart from the dashboard.
  */
-export async function runDaemon(options?: DaemonOptions): Promise<void> {
+export async function runDaemon(options?: DaemonOptions): Promise<"restart" | void> {
   const baseDir = options?.baseDir ?? path.join(os.homedir(), ".turboclaw");
   const configPath =
     options?.configPath ?? path.join(os.homedir(), ".turboclaw", "config.yaml");
@@ -392,57 +437,102 @@ export async function runDaemon(options?: DaemonOptions): Promise<void> {
     // Initialize queue directories
     await initializeQueue(queueDir);
 
+    const history = new History(path.join(baseDir, "history"), () => config.history_days);
+
     // Start Telegram bots for agents with telegram config
-    const bots: Array<{ bot: any; stop: () => void }> = [];
-    const agentBots = new Map<string, any>(); // agentId -> Bot
+    const bots = new Bots();
 
-    // Resolve transcription config if configured
-    let resolvedTranscriptionConfig = undefined;
-    if (config.transcription) {
-      try {
-        const { resolveTranscriptionConfig } = await import("../config/index");
-        resolvedTranscriptionConfig = resolveTranscriptionConfig(config.transcription, config.providers);
-      } catch (error) {
-        logger.warn("Failed to resolve transcription config", { error });
+    // "Stop" in the dashboard: everything but the dashboard is off. Kept in a
+    // file, so it holds after a restart too. Without the dashboard there would be
+    // no way to start again, so it only counts while the dashboard is on.
+    const pausedFile = path.join(baseDir, "state", "stopped");
+    let paused = Boolean(config.dashboard?.enabled) && fs.existsSync(pausedFile);
+    let restarting = false;
+    let running = true;
+    // Telegram can take a long time to answer, so nothing that matters waits for this
+    const syncBots = () => bots.sync(() => (paused || !running ? null : config)).catch((error) => logger.error("Could not update the bots", error));
+
+    // Pick up settings changes: the dashboard calls this after saving, and the
+    // main loop calls it every minute for changes made any other way.
+    const reloadConfig = async () => {
+      const newConfig = await loadConfig(configPath);
+      if (JSON.stringify(newConfig) !== JSON.stringify(config)) {
+        config = newConfig;
+        logger.debug("Config reloaded");
       }
-    }
+      void syncBots();
+    };
 
-    for (const [agentId, agent] of Object.entries(config.agents)) {
-      if (agent.telegram?.bot_token) {
-        try {
-          const bot = await startTelegramBot(
-            agent.telegram.bot_token,
-            agentId,
-            resolvedTranscriptionConfig,
-            config.allowed_users
-          );
-          const stopSender = await startTelegramSender(
-            bot,
-            1,
-            agent.telegram.bot_token
-          );
-          bots.push({ bot, stop: stopSender });
-          agentBots.set(agentId, bot);
-          logger.info("Started Telegram bot for agent", { agentId });
-        } catch (error) {
-          logger.error("Failed to start Telegram bot for agent", {
-            agentId,
-            error,
-          });
+    const activeExecutions = new Map<string, { handle: StreamingHandle; sessionId: string }>();
+    const interruptedAgents = new Set<string>();
+    const busyAgents = new Set<string>();
+
+    /** Stop what agents and jobs are doing, and wait a moment for them to say so. */
+    const interruptAll = async () => {
+      stopCommands();
+      const told = new Set<StreamingHandle>();
+      // An agent can be busy a moment before it can be interrupted, so keep looking
+      for (let i = 0; i < 50 && busyAgents.size > 0; i++) {
+        for (const [agentId, { handle }] of activeExecutions) {
+          if (told.has(handle)) continue;
+          told.add(handle);
+          interruptedAgents.add(agentId);
+          handle.cancel();
         }
+        await Bun.sleep(100);
       }
-    }
+    };
 
-    // If no bots started (empty config or no telegram agents),
+    const power = {
+      startedAt: Date.now(),
+      paused: () => paused,
+      restarting: () => restarting,
+      stop: async () => {
+        fs.mkdirSync(path.dirname(pausedFile), { recursive: true });
+        fs.writeFileSync(pausedFile, "");
+        paused = true;
+        // Before the bots, which are needed to tell people their request was interrupted
+        await interruptAll();
+        void syncBots();
+        logger.info("Stopped from the dashboard");
+      },
+      start: async () => {
+        fs.rmSync(pausedFile, { force: true });
+        paused = false;
+        void syncBots();
+        logger.info("Started from the dashboard");
+      },
+      restart: () => {
+        restarting = true;
+        running = false;
+        logger.info("Restarting from the dashboard");
+      },
+    };
+
+    // Loaded only when it is on: nothing else needs a web server
+    let dashboard: import("../dashboard/server").Dashboard | undefined;
+    const openDashboard = async () => {
+      if (dashboard || !config.dashboard?.enabled) return;
+      try {
+        const { startDashboard } = await import("../dashboard/server");
+        dashboard = startDashboard({ baseDir, configPath, tasksDir, queueDir, config: () => config, history, bots, reload: reloadConfig, power });
+      } catch (error) {
+        // Its address may not be ready yet, soon after the machine starts
+        logger.error("The dashboard could not start. Trying again in a minute", error);
+      }
+    };
+    await openDashboard();
+    if (config.dashboard?.enabled) void syncBots();
+    else await syncBots();
+
+    // If there is nothing to keep running for (no bots and no dashboard),
     // run one scheduler tick and return
-    if (bots.length === 0) {
-      await processTasksNonBlocking(tasksDir, queueDir, new Date(), config.env);
+    if (bots.size === 0 && !config.dashboard?.enabled) {
+      await processTasksNonBlocking(tasksDir, queueDir, new Date(), config.env, { timezone: config.timezone, history });
       return;
     }
 
     // Set up graceful shutdown
-    let running = true;
-
     const shutdown = () => {
       logger.info("Daemon shutdown signal received");
       running = false;
@@ -452,9 +542,6 @@ export async function runDaemon(options?: DaemonOptions): Promise<void> {
     process.on("SIGINT", shutdown);
 
     // Main polling loop
-    const busyAgents = new Set<string>();
-    const activeExecutions = new Map<string, { handle: StreamingHandle; sessionId: string }>();
-    const interruptedAgents = new Set<string>();
     let lastSchedulerRun = 0;
     let lastConfigReload = Date.now();
     const SCHEDULER_INTERVAL_MS = 30 * 1000; // 30 seconds
@@ -468,15 +555,18 @@ export async function runDaemon(options?: DaemonOptions): Promise<void> {
       if (reloadNow - lastConfigReload >= CONFIG_RELOAD_INTERVAL_MS) {
         lastConfigReload = reloadNow;
         try {
-          const newConfig = await loadConfig(configPath);
-          if (JSON.stringify(newConfig) !== JSON.stringify(config)) {
-            config = newConfig;
-            logger.debug("Config reloaded");
-          }
+          await reloadConfig();
+          await openDashboard();
         } catch (error) {
           logger.warn("Config reload failed, keeping previous config", { error });
         }
       }
+      // Nothing starts while stopped. Messages wait in the queue, or at Telegram.
+      if (paused) {
+        await Bun.sleep(POLL_INTERVAL_MS);
+        continue;
+      }
+
       // Process incoming queue
       try {
         const queued = await readIncoming(queueDir, { skipAgentIds: busyAgents });
@@ -484,10 +574,11 @@ export async function runDaemon(options?: DaemonOptions): Promise<void> {
           await deleteMessage(queued.id, "incoming", queueDir);
           const agentId = queued.message.agentId ?? "";
           busyAgents.add(agentId);
-          const bot = agentBots.get(agentId);
+          const bot = bots.get(agentId);
           handleMessage(queued.message, config, {
             queueDir, resetDir, bot,
-            activeExecutions, interruptedAgents,
+            activeExecutions, interruptedAgents, history,
+            onMcpStatus: (id, servers) => dashboard?.recordMcp(id, servers),
           })
             .catch((err) => {
               logger.error("handleMessage error", err);
@@ -526,7 +617,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<void> {
       const now = Date.now();
       if (now - lastSchedulerRun >= SCHEDULER_INTERVAL_MS) {
         lastSchedulerRun = now;
-        processTasksNonBlocking(tasksDir, queueDir, new Date(), config.env).catch((err) => {
+        processTasksNonBlocking(tasksDir, queueDir, new Date(), config.env, { timezone: config.timezone, history }).catch((err) => {
           logger.error("Scheduler tick error", err);
         });
       }
@@ -597,25 +688,14 @@ export async function runDaemon(options?: DaemonOptions): Promise<void> {
       await Bun.sleep(POLL_INTERVAL_MS);
     }
 
-    // Stop all bots
-    // bot.stop() ends long polling; without it the open connection keeps the
-    // process alive after shutdown.
-    for (const { bot, stop } of bots) {
-      try {
-        stop();
-        let timeout: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([
-          bot.stop(),
-          new Promise((resolve) => { timeout = setTimeout(resolve, 5000); }),
-        ]).finally(() => clearTimeout(timeout));
-      } catch (error) {
-        logger.warn("Error stopping bot", error);
-      }
-    }
+    await interruptAll();
+    dashboard?.stop();
+    await bots.stopAll();
 
     // Remove signal handlers
     process.off("SIGTERM", shutdown);
     process.off("SIGINT", shutdown);
+    if (restarting) return "restart";
   } finally {
     disableFileLogging();
     removePidFile(pidFile);

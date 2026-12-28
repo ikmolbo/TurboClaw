@@ -26,6 +26,9 @@ const IncomingMessageSchema = z.object({
   botToken: z.string().optional(),
   sessionId: z.string().optional(),
   sessionMode: z.enum(["isolated", "current"]).optional(),
+  /** Set when a scheduled job sent this, so the run can be listed under it. */
+  jobId: z.string().optional(),
+  jobName: z.string().optional(),
   media: z
     .array(
       z.object({

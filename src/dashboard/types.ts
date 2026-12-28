@@ -1,0 +1,219 @@
+/**
+ * What the dashboard's server sends to its pages. Types only: the pages import this file too.
+ */
+
+import type { Run, RunSummary } from "../lib/activity";
+export type { Run, RunSummary };
+
+/** Paths are written with ~ for the home folder. Times are milliseconds since 1970. */
+export interface State {
+  timezone: string;
+  power: Power;
+  models: string[];
+  agents: Agent[];
+  skills: Skill[];
+  copies: SkillCopies[];
+  folders: { path: string; kind: "default" | "added" | "builtIn"; missing: boolean }[];
+  mcp: Mcp[];
+  jobs: Job[];
+  recent: RunSummary[];
+  /** Changes whenever something new is added to the activity record. */
+  activity: string;
+  problems: Problem[];
+  settings: Settings;
+}
+
+export interface Power {
+  /** Agents, bots and jobs are stopped. The dashboard itself keeps running. */
+  paused: boolean;
+  /** Changes when TurboClaw restarts. */
+  startedAt: number;
+  restarting: boolean;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  about: string;
+  provider: string;
+  model: string;
+  folder: string;
+  memory: "own" | "shared";
+  bot: { username?: string; error?: string } | null;
+  doing: { title: string; since: number } | null;
+  /** Shared skills it uses. */
+  skills: string[];
+  /** Skills that are only in its own folder. */
+  ownSkills: string[];
+  mcp: string[];
+  /** Seconds between heartbeats, or 0 for none. */
+  heartbeat: number;
+  /** Tokens used in the last 30 days. */
+  tokens: number;
+  last: RunSummary | null;
+}
+
+export type AgentFile = "instructions" | "heartbeat" | "memories";
+export interface TextFile {
+  name: string;
+  text: string;
+  /** Sent back when saving, so a newer version isn't overwritten. Empty for a file that doesn't exist yet. */
+  hash: string;
+}
+export type AgentFiles = Record<AgentFile, TextFile>;
+
+export interface AgentInput {
+  name: string;
+  about: string;
+  provider: string;
+  model: string;
+  /** Empty for a new folder named after the agent. */
+  folder: string;
+  memory: "own" | "shared";
+  skills: string[];
+  mcp: string[];
+  heartbeat: number;
+  /** Only the files that were edited. */
+  files: Partial<Record<AgentFile, { text: string; hash: string }>>;
+}
+
+export interface Skill {
+  name: string;
+  folder: string;
+  about: string;
+  builtIn: boolean;
+  /** There is another skill with this name that is used instead. */
+  hidden: boolean;
+  /** Agent ids. */
+  usedBy: string[];
+}
+
+export interface SkillFile {
+  path: string;
+  /** null when it isn't text, or is too big to edit. */
+  text: string | null;
+  hash: string;
+}
+
+/** Copies of one skill in agents' own folders, waiting to become the shared copy. */
+export interface SkillCopies {
+  name: string;
+  agents: string[];
+  /** More than one entry means the copies differ and someone has to pick. */
+  options: { value: string; label: string; changed: number }[];
+}
+
+export interface Secret {
+  name: string;
+  /** The last few characters, such as "…4f2a". Empty when nothing is saved. */
+  end: string;
+}
+
+export interface Mcp {
+  id: string;
+  about: string;
+  kind: "command" | "url";
+  target: string;
+  keys: Secret[];
+  tools: string[];
+  error: string | null;
+  /** When it was last tried, or 0. */
+  checked: number;
+  usedBy: string[];
+}
+
+export interface McpInput {
+  id: string;
+  about: string;
+  kind: "command" | "url";
+  target: string;
+  /** New or replaced values. */
+  keys: Record<string, string>;
+  /** Names of saved values to keep. */
+  keep: string[];
+}
+
+export interface Job {
+  id: string;
+  name: string;
+  type: "agent-message" | "command" | "heartbeat";
+  agent: string;
+  message: string;
+  command: string;
+  cron: string;
+  enabled: boolean;
+  check: string;
+  replyTo: string;
+  last: { at: number; result: "ok" | "failed" | "stopped" | "quiet" | "broken"; run?: string } | null;
+  next: number | null;
+  running: boolean;
+  problem: string | null;
+}
+
+export type JobInput = Pick<Job, "name" | "type" | "agent" | "message" | "command" | "cron" | "enabled" | "check" | "replyTo">;
+
+export interface Problem {
+  id: string;
+  title: string;
+  why: string;
+  page: "agent" | "jobs" | "mcp" | "skills" | "settings";
+  /** Which agent, job or server it is about. */
+  about?: string;
+  /** It already happened, so it can be marked as seen. */
+  past: boolean;
+}
+
+export interface Settings {
+  defaultModel: string;
+  historyDays: number;
+  voice: { enabled: boolean; provider: string; model: string };
+  users: number[];
+  providers: (Secret & { url: string; usedBy: string[] })[];
+  env: Secret[];
+}
+
+export interface SettingsInput {
+  defaultModel: string;
+  timezone: string;
+  historyDays: number;
+  voice: { enabled: boolean; provider: string; model: string };
+  users: number[];
+}
+
+/** Checks with the same outcome on the same day are shown as one line. */
+export interface CheckGroup {
+  kind: "checks";
+  id: string;
+  jobId: string;
+  jobName: string;
+  agentId: string;
+  result: "quiet" | "broken";
+  error?: string;
+  count: number;
+  from: number;
+  to: number;
+}
+
+export interface ActivityPage {
+  entries: (RunSummary | CheckGroup)[];
+  more: boolean;
+}
+
+export interface FolderListing {
+  path: string;
+  folders: { name: string; skills: number }[];
+  skills: number;
+}
+
+export interface ChangeInfo {
+  id: string;
+  label: string;
+  at: number;
+  undoable: boolean;
+}
+
+export interface Saved {
+  /** Pass to /undo to put things back. Missing when a change can't be undone. */
+  undo?: string;
+  id?: string;
+}

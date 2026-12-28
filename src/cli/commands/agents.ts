@@ -1,11 +1,11 @@
-import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, cpSync, symlinkSync, readdirSync, statSync } from "fs";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
-import * as yaml from "yaml";
+import { mkdirSync, existsSync, readdirSync, statSync } from "fs";
+import { join } from "path";
 import * as os from "os";
 import { createLogger, setLogLevel, LogLevel } from "../../lib/logger";
 import type { Config } from "../../config/index";
-import { expandPath, unexpandPath } from "../../config/index";
+import { expandPath, unexpandPath, loadConfig } from "../../config/index";
+import { editConfig, setValue } from "../../config/edit";
+import { linkSkill, listSkills, setAgentSkills } from "../../lib/skills";
 import * as prompts from "@clack/prompts";
 
 const logger = createLogger("cli");
@@ -32,8 +32,10 @@ export interface AgentInfo {
 export interface CreateAgentData {
   id: string;
   name: string;
-  provider: "anthropic";
-  model: "opus" | "sonnet" | "haiku";
+  about?: string;
+  provider: string;
+  /** opus, sonnet, haiku or a full model ID */
+  model: string;
   working_directory: string;
   heartbeat?: {
     interval: number | false;
@@ -44,29 +46,9 @@ export interface CreateAgentData {
   telegram?: {
     bot_token: string;
   };
-  skill_install_mode?: "copy" | "symlink";
-}
-
-/**
- * Install a skill into an agent's .claude/skills/ directory.
- *
- * @param skillPath  - absolute path to the source skill directory
- * @param destDir    - absolute path to the agent's .claude/skills/ directory
- * @param skillName  - directory name for the installed skill
- * @param mode       - "copy" for an independent copy, "symlink" so updates propagate
- */
-export function installSkill(
-  skillPath: string,
-  destDir: string,
-  skillName: string,
-  mode: "copy" | "symlink"
-): void {
-  const dest = join(destDir, skillName);
-  if (mode === "symlink") {
-    symlinkSync(skillPath, dest);
-  } else {
-    cpSync(skillPath, dest, { recursive: true });
-  }
+  /** Shared skills to link, besides the built-in ones. */
+  skills?: string[];
+  mcp_servers?: string[];
 }
 
 /**
@@ -190,12 +172,10 @@ export async function createAgent(
   // Expand ~ so all filesystem operations use absolute paths
   const workingDir = expandPath(agentData.working_directory);
 
-  // Load current config
-  const configContent = readFileSync(configPath, "utf-8");
-  const config = yaml.parse(configContent);
+  const config = await loadConfig(configPath);
 
   // Check if agent already exists
-  if (config.agents?.[agentData.id]) {
+  if (config.agents[agentData.id]) {
     throw new Error(`Agent with ID '${agentData.id}' already exists`);
   }
 
@@ -239,8 +219,7 @@ export async function createAgent(
 
   // Set up memory structure (shared symlink or isolated directory)
   try {
-    const workspacePath = expandPath(String(config.workspace?.path ?? join(os.homedir(), ".turboclaw", "workspaces")));
-    const sharedMemoryDir = join(workspacePath, "shared");
+    const sharedMemoryDir = join(config.workspace.path, "shared");
     setupAgentMemory(agentData.memory_mode, workingDir, sharedMemoryDir);
     logger.debug("Set up memory structure", { mode: agentData.memory_mode });
   } catch (error) {
@@ -248,63 +227,28 @@ export async function createAgent(
     logger.warn("Failed to set up memory structure", { error: message });
   }
 
-  // Install bundled TurboClaw skills (always installed)
-  const skillMode = agentData.skill_install_mode ?? "copy";
+  // Link the built-in skills, and any others asked for
   try {
-    // Get TurboClaw repo root (go up from src/cli/commands to root)
-    const __filename = fileURLToPath(import.meta.url);
-    const __dirname = dirname(__filename);
-    const repoRoot = join(__dirname, "..", "..", "..");
-    const bundledSkillsPath = join(repoRoot, "skills");
-
-    if (existsSync(bundledSkillsPath)) {
-      const bundledSkills = readdirSync(bundledSkillsPath, { withFileTypes: true })
-        .filter(dirent => dirent.isDirectory())
-        .map(dirent => dirent.name);
-
-      for (const skillName of bundledSkills) {
-        const sourcePath = join(bundledSkillsPath, skillName);
-        installSkill(sourcePath, skillsDir, skillName, skillMode);
-        logger.debug("Installed bundled skill", { skill: skillName, agent: agentData.id, mode: skillMode });
-      }
-
-      logger.info("Installed bundled TurboClaw skills", {
-        count: bundledSkills.length,
-        skills: bundledSkills,
-        mode: skillMode,
-      });
-    }
+    setAgentSkills(workingDir, agentData.skills ?? [], listSkills(config.skill_directories));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    logger.warn("Failed to install bundled skills", { error: message });
-    // Don't fail agent creation if bundled skill installation fails
+    logger.warn("Failed to link skills", { error: message });
+    // Don't fail agent creation over a skill
   }
 
-  // Build the merged agents section
-  const agentEntry: Record<string, unknown> = {
-    name: agentData.name,
-    provider: agentData.provider,
-    model: agentData.model,
-    working_directory: unexpandPath(workingDir),
-    ...(agentData.heartbeat && { heartbeat: agentData.heartbeat }),
-    memory_mode: agentData.memory_mode,
-    ...(agentData.telegram && { telegram: agentData.telegram }),
-  };
-  const mergedAgents = { ...(config.agents ?? {}), [agentData.id]: agentEntry };
-  const agentsSnippet = yaml.stringify({ agents: mergedAgents }, null, 2).trimEnd();
-
-  // Patch the config file in-place: find the 'agents:' line (if any) and replace
-  // everything from that point, preserving all content and comments above it.
-  const lines = configContent.split("\n");
-  const agentsLineIdx = lines.findIndex((line) => /^agents:/.test(line));
-  const prefix = agentsLineIdx >= 0
-    ? lines.slice(0, agentsLineIdx).join("\n").trimEnd()
-    : configContent.trimEnd();
-
-  // Write updated config (atomic write)
-  const tmpPath = `${configPath}.tmp`;
-  writeFileSync(tmpPath, prefix + "\n\n" + agentsSnippet + "\n", "utf-8");
-  renameSync(tmpPath, configPath);
+  editConfig(configPath, (doc) =>
+    setValue(doc, ["agents", agentData.id], {
+      name: agentData.name,
+      ...(agentData.about && { about: agentData.about }),
+      provider: agentData.provider,
+      model: agentData.model,
+      working_directory: unexpandPath(workingDir),
+      ...(agentData.heartbeat && { heartbeat: agentData.heartbeat }),
+      memory_mode: agentData.memory_mode,
+      ...(agentData.mcp_servers && { mcp_servers: agentData.mcp_servers }),
+      ...(agentData.telegram && { telegram: agentData.telegram }),
+    })
+  );
 
   // Note: Heartbeats are now built into the daemon
   // The daemon reads heartbeat.interval from config.yaml and fires heartbeats automatically
@@ -319,33 +263,10 @@ export async function createAgent(
 export async function removeAgent(id: string, configPath: string): Promise<void> {
   logger.info("Removing agent", { id });
 
-  // Load current config
-  const configContent = readFileSync(configPath, "utf-8");
-  const config = yaml.parse(configContent);
-
-  // Check if agent exists
-  if (!config.agents?.[id]) {
-    throw new Error(`Agent with ID '${id}' does not exist`);
-  }
-
-  // Remove agent from config
-  delete config.agents[id];
-
-  // Patch the config file in-place, preserving comments above the agents block
-  const fileContent = readFileSync(configPath, "utf-8");
-  const lines = fileContent.split("\n");
-  const agentsLineIdx = lines.findIndex((line) => /^agents:/.test(line));
-  const prefix = agentsLineIdx >= 0
-    ? lines.slice(0, agentsLineIdx).join("\n").trimEnd()
-    : fileContent.trimEnd();
-
-  const agentsSnippet = yaml.stringify({ agents: config.agents }, null, 2).trimEnd();
-  const newContent = prefix + "\n\n" + agentsSnippet + "\n";
-
-  // Write updated config (atomic write)
-  const tmpPath = `${configPath}.tmp`;
-  writeFileSync(tmpPath, newContent, "utf-8");
-  renameSync(tmpPath, configPath);
+  editConfig(configPath, (doc) => {
+    if (!doc.hasIn(["agents", id])) throw new Error(`Agent with ID '${id}' does not exist`);
+    doc.deleteIn(["agents", id]);
+  });
 
   logger.info("Agent removed successfully", { id });
 }
@@ -493,20 +414,6 @@ export async function interactiveCreateAgent(config: Config, configPath: string)
     }
   }
 
-  // Ask how skills should be installed
-  const skillInstallMode = await prompts.select({
-    message: "How should skills be installed?",
-    options: [
-      { value: "copy", label: "Copy (independent copy, won't receive upstream updates)" },
-      { value: "symlink", label: "Symlink (updates to source skills propagate automatically)" },
-    ],
-  });
-
-  if (prompts.isCancel(skillInstallMode)) {
-    prompts.cancel("Agent creation cancelled");
-    process.exit(0);
-  }
-
   // Create agent (suppress verbose logger output during interactive UI)
   setLogLevel(LogLevel.WARN);
   const spinner = prompts.spinner();
@@ -518,12 +425,11 @@ export async function interactiveCreateAgent(config: Config, configPath: string)
         id: id as string,
         name: name as string,
         provider: "anthropic",
-        model: model as "opus" | "sonnet" | "haiku",
+        model: model as string,
         working_directory: workingDir as string,
         heartbeat: { interval: heartbeatInterval as number | false },
         memory_mode: memoryMode as "shared" | "isolated",
         telegram: telegramConfig,
-        skill_install_mode: skillInstallMode as "copy" | "symlink",
       },
       configPath
     );
@@ -531,18 +437,11 @@ export async function interactiveCreateAgent(config: Config, configPath: string)
     spinner.stop("✅ Agent created successfully!");
     setLogLevel(LogLevel.DEBUG);
 
-    // Install additional skills directly into the agent's .claude/skills dir
-    if (customSkillsToInstall.length > 0) {
-      const chosenMode = skillInstallMode as "copy" | "symlink";
-      const agentSkillsDir = join(expandPath(workingDir as string), ".claude", "skills");
-      for (const { name: skillName, path: skillPath } of customSkillsToInstall) {
-        try {
-          if (existsSync(skillPath)) {
-            installSkill(skillPath, agentSkillsDir, skillName, chosenMode);
-          }
-        } catch {
-          // Non-fatal — don't abort agent creation for a skill install failure
-        }
+    for (const { name: skillName, path: skillPath } of customSkillsToInstall) {
+      try {
+        linkSkill(skillPath, expandPath(workingDir as string));
+      } catch {
+        logger.warn("Failed to link skill", { skill: skillName });
       }
     }
 
@@ -555,7 +454,7 @@ export async function interactiveCreateAgent(config: Config, configPath: string)
       `✓ Workspace: ${workingDir as string}`,
       memoryLine,
       `✓ Template files installed`,
-      `✓ TurboClaw bundled skills installed`,
+      `✓ TurboClaw bundled skills linked`,
     ];
     if (customSkillsToInstall.length > 0) {
       summaryLines.push(`✓ Additional skills: ${customSkillsToInstall.map((s) => s.name).join(", ")}`);
@@ -859,36 +758,20 @@ export async function agentsCommand(args: string[], config: Config, configPath: 
         return;
       }
 
-      const skillInstallMode = await prompts.select({
-        message: "How should skills be installed?",
-        options: [
-          { value: "copy", label: "Copy (independent copy, won't receive upstream updates)" },
-          { value: "symlink", label: "Symlink (updates to source skills propagate automatically)" },
-        ],
-      });
-
-      if (prompts.isCancel(skillInstallMode)) {
-        prompts.cancel("Cancelled");
-        return;
-      }
-
-      const chosenMode = skillInstallMode as "copy" | "symlink";
       const installed: string[] = [];
 
       for (const entry of selected) {
         const { name: skillName, path: skillPath } = resolveSkill(entry);
         try {
-          if (existsSync(skillPath)) {
-            installSkill(skillPath, agentSkillsDir, skillName, chosenMode);
-            installed.push(skillName);
-          }
+          linkSkill(skillPath, expandPath(agent.workingDirectory));
+          installed.push(skillName);
         } catch (error) {
           console.error(`Failed to install '${skillName}': ${error instanceof Error ? error.message : String(error)}`);
         }
       }
 
       if (installed.length > 0) {
-        console.log(`\nInstalled ${installed.length} skill(s) into agent '${agentId}' (${chosenMode}):`);
+        console.log(`\nInstalled ${installed.length} skill(s) into agent '${agentId}':`);
         for (const name of installed) {
           console.log(`  - ${name}`);
         }
