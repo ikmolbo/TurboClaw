@@ -9,7 +9,7 @@
 	import Pick from '#lib/app/Pick.svelte';
 	import PickMany from '#lib/app/PickMany.svelte';
 	import Unsaved from '#lib/app/Unsaved.svelte';
-	import { api, change, live, refresh, showError, url, type Agent, type AgentFile, type AgentFiles, type Saved } from '#lib/app/live.svelte.js';
+	import { api, change, live, refresh, showError, url, type Agent, type AgentFile, type AgentFiles, type Models, type Saved } from '#lib/app/live.svelte.js';
 	import { tokens } from '#lib/app/format.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -28,9 +28,11 @@
 
 	// The page remounts this form for each agent, so taking a copy once is right.
 	/* svelte-ignore state_referenced_locally */
+	const firstProvider = s.settings.providers.find((p) => p.name === (agent?.provider ?? 'anthropic')) ?? s.settings.providers[0];
+	/* svelte-ignore state_referenced_locally */
 	const start = {
-		name: agent?.name ?? '', about: agent?.about ?? '', provider: agent?.provider ?? (s.settings.providers.find((p) => p.name === 'anthropic') ?? s.settings.providers[0])?.name ?? '',
-		model: agent?.model ?? s.settings.defaultModel, folder: agent?.folder ?? '', extraFolders: (agent?.extraFolders ?? []).map(({ path, about }) => ({ path, about })), memory: agent?.memory ?? 'own',
+		name: agent?.name ?? '', about: agent?.about ?? '', provider: agent?.provider ?? firstProvider?.name ?? '',
+		model: agent?.model ?? (firstProvider?.harness === 'codex' ? '' : s.settings.defaultModel), folder: agent?.folder ?? '', extraFolders: (agent?.extraFolders ?? []).map(({ path, about }) => ({ path, about })), memory: agent?.memory ?? 'own',
 		skills: agent?.skills ?? [], mcp: agent?.mcp ?? [], heartbeat: String(agent?.heartbeat ?? 0),
 		texts: { instructions: files.instructions.text, heartbeat: files.heartbeat.text, memories: files.memories.text }
 	};
@@ -48,7 +50,38 @@
 	let done = $state(false);
 	const changed = $derived(!done && plain(draft) !== original);
 
-	const models = $derived([...new Set([...s.models, draft.model])]);
+	// Each provider has its own models. Claude's are known; Codex is asked for OpenAI's
+	const harness = $derived(s.settings.providers.find((p) => p.name === draft.provider)?.harness ?? 'claude');
+	let listed = $state<Models>({ models: [] });
+	let loading = $state(false);
+	const models = $derived(harness === 'claude' ? s.models : listed.models);
+	$effect(() => {
+		if (harness === 'claude') return;
+		const provider = draft.provider;
+		let timer: ReturnType<typeof setTimeout>;
+		let left = false;
+		const ask = async () => {
+			loading = true;
+			const result = await api<Models>('GET', `models?provider=${encodeURIComponent(provider)}`).catch((error: Error): Models => ({ models: [], error: error.message }));
+			if (left) return;
+			listed = result;
+			loading = result.installing === true;
+			if (result.installing) timer = setTimeout(ask, 3000);
+			else if (!draft.model) draft.model = result.models[0] ?? '';
+		};
+		ask();
+		return () => {
+			left = true;
+			clearTimeout(timer);
+		};
+	});
+	function chooseProvider(name: string) {
+		draft.provider = name;
+		const now = s.settings.providers.find((p) => p.name === name)?.harness;
+		// Its old model if it's going back, or else the new provider's first, once they are known
+		if (name === start.provider) draft.model = start.model;
+		else draft.model = now === 'claude' ? (s.models.includes(s.settings.defaultModel) ? s.settings.defaultModel : (s.models[0] ?? '')) : (listed.models[0] ?? '');
+	}
 	const beats = $derived.by(() => {
 		const known = [{ value: '0', label: 'Off' }, { value: '3600', label: 'Every hour' }, { value: '10800', label: 'Every 3 hours' }, { value: '21600', label: 'Every 6 hours' }, { value: '43200', label: 'Every 12 hours' }];
 		return known.some((k) => k.value === draft.heartbeat) ? known : [...known, { value: draft.heartbeat, label: `Every ${Math.round(Number(draft.heartbeat) / 60)} minutes` }];
@@ -112,7 +145,7 @@
 <Page title={agent ? (now?.name ?? agent.name) : 'New agent'} about={agent ? `${agent.folder} · ${tokens(now?.tokens ?? 0)} in 30 days` : 'Give it a name, then choose what it can use.'}>
 	{#snippet actions()}
 		{#if agent}<Button variant="outline" disabled={changed} onclick={duplicate}>Duplicate</Button><Button variant="destructive" onclick={() => { folderToo = false; deleting = true; }}>Delete</Button>{/if}
-		<Button disabled={(agent && !changed) || !draft.name.trim() || saving} onclick={save}>{agent ? 'Save changes' : 'Create agent'}</Button>
+		<Button disabled={(agent && !changed) || !draft.name.trim() || !draft.model.trim() || saving} onclick={save}>{agent ? 'Save changes' : 'Create agent'}</Button>
 	{/snippet}
 
 	<Tabs.Root bind:value={tab} class="gap-6">
@@ -129,8 +162,12 @@
 			<Field.FieldGroup class="max-w-xl">
 				<Field.Field><Field.FieldLabel for="name">Name</Field.FieldLabel><Input id="name" bind:value={draft.name} /></Field.Field>
 				<Field.Field><Field.FieldLabel for="about">What it’s for</Field.FieldLabel><Input id="about" bind:value={draft.about} /></Field.Field>
-				<Field.Field><Field.FieldLabel for="provider">Provider</Field.FieldLabel><Pick id="provider" bind:value={draft.provider} options={s.settings.providers.map((p) => p.name)} /></Field.Field>
-				<Field.Field><Field.FieldLabel for="model">Model</Field.FieldLabel><Pick id="model" bind:value={draft.model} options={models} /></Field.Field>
+				<Field.Field><Field.FieldLabel for="provider">Provider</Field.FieldLabel><Pick id="provider" bind:value={() => draft.provider, chooseProvider} options={s.settings.providers.map((p) => p.name)} /></Field.Field>
+				<Field.Field><Field.FieldLabel for="model">Model</Field.FieldLabel>
+					{#if models.length}<Pick id="model" bind:value={draft.model} options={[...new Set([...models, draft.model])].filter(Boolean)} />
+					{:else}<Input id="model" class="font-mono" placeholder={loading ? '' : 'The model’s full name'} bind:value={draft.model} />{/if}
+					{#if harness === 'codex'}<Field.FieldDescription class={listed.error ? 'text-destructive' : ''}>{listed.error ?? (listed.installing ? 'Installing Codex, which runs OpenAI’s models. This takes a minute or so.' : loading && !models.length ? 'Loading the list of models…' : 'Runs in Codex, OpenAI’s own agent. If you change an agent over, it keeps its files and memories, but starts a new conversation.')}</Field.FieldDescription>{/if}
+				</Field.Field>
 				<Field.Field>
 					<Field.FieldLabel for="memory">Memory</Field.FieldLabel>
 					<Pick id="memory" bind:value={draft.memory} options={[{ value: 'own', label: 'Its own' }, { value: 'shared', label: 'Shared with other agents' }]} />

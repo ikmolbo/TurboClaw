@@ -65,6 +65,7 @@
 
 	type Kind = 'provider' | 'env';
 	let key = $state({ open: false, kind: 'env' as Kind, isNew: false, name: '', value: '', url: '' });
+	const keyOptional = $derived(key.isNew && key.kind === 'provider' && key.name.trim() === 'openai');
 	let dropping = $state<{ kind: Kind; name: string } | null>(null);
 	async function saveKey() {
 		const { kind, name, value, url } = $state.snapshot(key);
@@ -105,7 +106,7 @@
 		<Tabs.Content value="keys" class="flex flex-col gap-6">
 			<section class="flex flex-col gap-3">
 				<div class="flex items-center justify-between"><h2 class="text-sm font-medium">Providers</h2><Button variant="outline" size="sm" onclick={() => (key = { open: true, kind: 'provider', isNew: true, name: '', value: '', url: '' })}>Add provider</Button></div>
-				<ul class="flex flex-col divide-y border-y text-sm">{#each s.settings.providers as p (p.name)}{@render keyRow('provider', p.name, p.usedBy.length ? `Used by ${p.usedBy.join(', ')}${p.end ? '' : ', through the Claude sign-in'}` : 'Not used', p.end, p.usedBy.length > 0)}{/each}</ul>
+				<ul class="flex flex-col divide-y border-y text-sm">{#each s.settings.providers as p (p.name)}{@render keyRow('provider', p.name, p.usedBy.length ? `Used by ${p.usedBy.join(', ')}${p.end ? '' : `, through the ${p.harness === 'codex' ? 'Codex' : 'Claude'} sign-in`}` : 'Not used', p.end, p.usedBy.length > 0)}{/each}</ul>
 			</section>
 			<section class="flex flex-col gap-3">
 				<div class="flex items-center justify-between"><h2 class="text-sm font-medium">Other values agents can use</h2><Button variant="outline" size="sm" onclick={() => (key = { open: true, kind: 'env', isNew: true, name: '', value: '', url: '' })}>Add value</Button></div>
@@ -131,11 +132,11 @@
 	<Dialog.Content>
 		<Dialog.Header><Dialog.Title>{key.isNew ? (key.kind === 'provider' ? 'Add provider' : 'Add value') : `Change ${key.name}`}</Dialog.Title><Dialog.Description>{key.isNew ? 'Once saved, only the last few characters are shown.' : 'The old one is replaced and can’t be brought back.'}</Dialog.Description></Dialog.Header>
 		<Field.FieldGroup>
-			{#if key.isNew}<Field.Field><Field.FieldLabel for="key-name">Name</Field.FieldLabel><Input id="key-name" placeholder={key.kind === 'provider' ? 'groq' : 'GH_TOKEN'} bind:value={key.name} /></Field.Field>{/if}
-			{#if key.kind === 'provider' && key.isNew}<Field.Field><Field.FieldLabel for="key-url">Web address</Field.FieldLabel><Input id="key-url" placeholder="https://api.groq.com/openai/v1" bind:value={key.url} /></Field.Field>{/if}
-			<Field.Field><Field.FieldLabel for="key-value">{key.kind === 'provider' ? 'Key' : 'Value'}</Field.FieldLabel><Input id="key-value" type="password" autocomplete="off" bind:value={key.value} /></Field.Field>
+			{#if key.isNew}<Field.Field><Field.FieldLabel for="key-name">Name</Field.FieldLabel><Input id="key-name" placeholder={key.kind === 'provider' ? 'openai' : 'GH_TOKEN'} bind:value={key.name} /></Field.Field>{/if}
+			{#if key.kind === 'provider' && key.isNew}<Field.Field><Field.FieldLabel for="key-url">Web address (not needed for OpenAI)</Field.FieldLabel><Input id="key-url" placeholder="https://api.groq.com/openai/v1" bind:value={key.url} /></Field.Field>{/if}
+			<Field.Field><Field.FieldLabel for="key-value">{key.kind === 'provider' ? 'Key' : 'Value'}</Field.FieldLabel><Input id="key-value" type="password" autocomplete="off" bind:value={key.value} />{#if keyOptional}<Field.FieldDescription>Leave this empty to use the ChatGPT account Codex is signed in to on the machine TurboClaw runs on.</Field.FieldDescription>{/if}</Field.Field>
 		</Field.FieldGroup>
-		<Dialog.Footer><Button variant="outline" onclick={() => (key.open = false)}>Cancel</Button><Button disabled={!key.name.trim() || !key.value.trim()} onclick={saveKey}>Save</Button></Dialog.Footer>
+		<Dialog.Footer><Button variant="outline" onclick={() => (key.open = false)}>Cancel</Button><Button disabled={!key.name.trim() || (!key.value.trim() && !keyOptional)} onclick={saveKey}>Save</Button></Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
 <Confirm bind:open={() => dropping !== null, (o) => { if (!o) dropping = null; }} title="Delete {dropping?.name}?" text="It can’t be brought back." action="Delete" onconfirm={dropKey} />

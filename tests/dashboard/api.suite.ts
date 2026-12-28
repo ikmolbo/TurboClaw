@@ -47,6 +47,8 @@ let dash: any;
 let history: any;
 let paused = false;
 let reloads = 0;
+let prepared = 0;
+let codexState: { ready: boolean; error?: string } = { ready: true };
 const bots = { status: new Map(), get: () => undefined } as any;
 
 async function call(method: string, url: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -87,12 +89,15 @@ beforeEach(async () => {
   config.dashboard!.port = 0;
   paused = false;
   reloads = 0;
+  prepared = 0;
+  codexState = { ready: true };
   history = new History(path.join(base, "history"));
   dash = startDashboard({
     baseDir: base, configPath, tasksDir, queueDir, history, bots,
     config: () => config,
     reload: async () => { reloads++; config = await loadConfig(configPath); },
     power: { startedAt: 1, paused: () => paused, restarting: () => false, stop: async () => { paused = true; }, start: async () => { paused = false; }, restart: () => {} },
+    codex: { prepare: () => { prepared++; return codexState; }, models: async () => ["gpt-big", "gpt-small"] },
   });
 });
 
@@ -529,6 +534,26 @@ describe("settings", () => {
     const everything = Bun.spawnSync(["grep", "-rl", "gsk-secret-value-9876", base]).stdout.toString();
     expect(everything).toBe("");
     expect((await state()).settings.providers[1].end).toBe("…0000");
+  });
+
+  test("OpenAI's agents run in Codex, with or without a key", async () => {
+    expect((await call("GET", "models?provider=anthropic")).body.models).toContain("claude-sonnet-5-6");
+    expect((await call("PUT", "keys", { kind: "provider", name: "mistral" })).status).toBe(400);
+    expect((await call("PUT", "keys", { kind: "provider", name: "openai" })).status).toBe(200);
+    expect((await state()).settings.providers.map((p: any) => [p.name, p.harness])).toEqual([["anthropic", "claude"], ["groq", "claude"], ["openai", "codex"]]);
+    expect((await call("GET", "models?provider=openai")).body).toEqual({ models: ["gpt-big", "gpt-small"] });
+
+    prepared = 0;
+    expect((await call("PUT", "agents/sam", await agentInput("sam", { about: "Still Claude" }))).status).toBe(200);
+    expect(prepared).toBe(0);
+    expect((await call("PUT", "agents/sam", await agentInput("sam", { provider: "openai", model: "gpt-big" }))).status).toBe(200);
+    expect(prepared).toBe(1);
+    expect((await state()).agents[0]).toMatchObject({ provider: "openai", model: "gpt-big" });
+
+    codexState = { ready: false };
+    expect((await call("GET", "models?provider=openai")).body).toEqual({ models: [], installing: true });
+    codexState = { ready: false, error: "No space" };
+    expect((await call("GET", "models?provider=openai")).body).toEqual({ models: [], error: "No space" });
   });
 
   test("a provider in use can't be deleted, and bots always have someone allowed", async () => {

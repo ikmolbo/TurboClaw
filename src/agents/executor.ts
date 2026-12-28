@@ -10,6 +10,8 @@ import { ensureFilesDir } from "../lib/files";
 import { mcpArgs } from "../lib/mcp";
 import type { Usage } from "../lib/history";
 import { DRAIN_MS } from "../lib/processes";
+import { isNewToClaude } from "../lib/harness-sessions";
+import { INSTALL_COMMAND, agentHarness, ensureCodex, findCodex } from "./harness";
 
 const logger = createLogger("executor");
 
@@ -122,6 +124,54 @@ export interface ExecuteOptions {
   isNewSession?: boolean;
 }
 
+/** The environment every harness gets: ours, the settings', and who the agent is. */
+function baseEnv(options: ExecuteOptions): NodeJS.ProcessEnv {
+  // CLAUDECODE would make Claude Code think it is running inside itself
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.CLAUDECODE;
+  Object.assign(env, options.config?.env);
+  if (options.agentId) env.TURBOCLAW_AGENT_ID = options.agentId;
+  return env;
+}
+
+/** Said only to Codex, whose own instructions are for someone watching a terminal. */
+const REPLY_CONTEXT = `Your last message is sent to the person as your reply, in Markdown. They may not see anything you write before it, or the output of your commands, so put everything they need in it. Nobody can answer questions or give approval while you work: if you need something, ask in your reply.`;
+
+/** Run a request in Codex. It reports back exactly as Claude Code does. */
+function executeCodex(workingDirectory: string, message: string, callbacks: StreamingCallbacks, options: ExecuteOptions): StreamingHandle {
+  let handle: StreamingHandle | undefined;
+  let cancelled = false;
+  const start = async () => {
+    let program = findCodex();
+    if (!program) {
+      callbacks.onToolUse?.({ name: "Bash", input: { command: INSTALL_COMMAND, description: "Installing Codex" } });
+      program = await ensureCodex();
+    }
+    const agent = options.config!.agents[options.agentId!]!;
+    const folders = extraFolders(options);
+    // Loaded only when used, so a problem in it can't affect Claude's agents
+    const { runCodex } = await import("./codex");
+    if (cancelled) return;
+    handle = runCodex({
+      program, cwd: workingDirectory, message, env: baseEnv(options), options, callbacks,
+      provider: options.config!.providers[agent.provider], model: agent.model,
+      systemContext: `${buildSystemContext(options.agentId, folders, ensureFilesDir(workingDirectory))}\n\n${REPLY_CONTEXT}`,
+    });
+  };
+  start().catch((error) => {
+    if (!cancelled) callbacks.onError(error instanceof Error ? error : new Error(String(error)));
+  });
+  return {
+    cancel: () => {
+      if (handle) return handle.cancel();
+      if (cancelled) return;
+      cancelled = true;
+      // Not started yet. An installation carries on, ready for next time
+      queueMicrotask(() => callbacks.onComplete({ success: false, error: "Codex was stopped before it finished", exitCode: 1 }));
+    },
+  };
+}
+
 /**
  * Build the args and env for spawning claude
  */
@@ -132,19 +182,7 @@ function buildSpawnParams(
 ): { claudePath: string; args: string[]; env: NodeJS.ProcessEnv } {
   const claudePath = findClaudePath();
 
-  // Prepare environment (delete CLAUDECODE to prevent nested session errors)
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.CLAUDECODE;
-
-  // Apply top-level env vars from config
-  if (options.config?.env) {
-    Object.assign(env, options.config.env);
-  }
-
-  // Inject agent ID
-  if (options.agentId) {
-    env.TURBOCLAW_AGENT_ID = options.agentId;
-  }
+  const env = baseEnv(options);
 
   // Apply provider configuration
   if (options.config && options.agentId) {
@@ -174,7 +212,7 @@ function buildSpawnParams(
 
   // --session-id creates a new session with that UUID; --resume continues an existing one
   if (options.sessionId) {
-    if (options.isNewSession) {
+    if (isNewToClaude(options.sessionId, options.isNewSession ?? false)) {
       args.push("--session-id", options.sessionId);
     } else {
       args.push("--resume", options.sessionId);
@@ -239,6 +277,18 @@ export async function executePrompt(
   message: string,
   options: ExecuteOptions & { onStart?: (handle: StreamingHandle) => void } = {}
 ): Promise<ExecutionResult> {
+  if (agentHarness(options.config, options.agentId) === "codex") {
+    logger.info("Executing Codex", { workingDir: workingDirectory, messageLength: message.length, agentId: options.agentId });
+    return new Promise((resolve) => {
+      const handle = executeCodex(workingDirectory, message, {
+        onChunk: () => {},
+        onComplete: resolve,
+        onError: (error) => resolve({ success: false, error: error.message, exitCode: -1 }),
+      }, options);
+      options.onStart?.(handle);
+    });
+  }
+
   const { claudePath, args, env } = buildSpawnParams(workingDirectory, message, options);
 
   logger.info("Executing Claude", {
@@ -363,6 +413,11 @@ export function executePromptStreaming(
   callbacks: StreamingCallbacks,
   options: ExecuteOptions = {}
 ): StreamingHandle {
+  if (agentHarness(options.config, options.agentId) === "codex") {
+    logger.info("Executing Codex (streaming)", { workingDir: workingDirectory, messageLength: message.length, agentId: options.agentId });
+    return executeCodex(workingDirectory, message, callbacks, options);
+  }
+
   const { claudePath, args, env } = buildSpawnParams(workingDirectory, message, options);
 
   // Enable stream-json output for real-time token streaming

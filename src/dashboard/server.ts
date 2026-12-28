@@ -33,6 +33,12 @@ export interface PowerControls {
   restart: () => void;
 }
 
+export interface CodexControls {
+  /** Install it in the background if it's missing. */
+  prepare: () => { ready: boolean; error?: string };
+  models: () => Promise<string[]>;
+}
+
 export interface DashboardOptions {
   baseDir: string;
   configPath: string;
@@ -45,6 +51,8 @@ export interface DashboardOptions {
   /** Apply settings that were just saved. */
   reload: () => Promise<void>;
   power: PowerControls;
+  /** Codex, which runs OpenAI's models. */
+  codex: CodexControls;
   buildDir?: string;
 }
 

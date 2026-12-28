@@ -26,18 +26,24 @@ function forClaude({ about: _about, ...server }: McpServerConfig): Record<string
  * user on the machine and these can hold keys.
  */
 export function mcpArgs(config: Config, agentId: string, stateDir = path.join(os.homedir(), ".turboclaw", "state", "mcp")): string[] {
-  const names = config.agents[agentId]?.mcp_servers;
-  if (!names) return [];
+  const servers = agentMcpServers(config, agentId);
+  if (!servers) return [];
 
-  const mcpServers: Record<string, unknown> = {};
-  for (const name of names) {
-    const server = config.mcp_servers?.[name];
-    if (server) mcpServers[name] = forClaude(server);
-    else logger.warn("Agent lists an MCP server that isn't in the settings", { agentId, name });
-  }
+  const mcpServers = Object.fromEntries(Object.entries(servers).map(([name, server]) => [name, forClaude(server)]));
   const file = path.join(stateDir, `${agentId}.json`);
   writeFileAtomic(file, JSON.stringify({ mcpServers }, null, 2));
   return ["--mcp-config", file, "--strict-mcp-config"];
+}
+
+/** The servers an agent lists, or null if it has no list and so uses the harness's own. */
+export function agentMcpServers(config: Config | undefined, agentId: string | undefined): Record<string, McpServerConfig> | null {
+  const names = agentId ? config?.agents?.[agentId]?.mcp_servers : undefined;
+  if (!names) return null;
+  return Object.fromEntries(names.flatMap((name) => {
+    const server = config!.mcp_servers?.[name];
+    if (!server) logger.warn("Agent lists an MCP server that isn't in the settings", { agentId, name });
+    return server ? [[name, server]] : [];
+  }));
 }
 
 /** Connect to a server and list its tools. Throws with a readable reason. */

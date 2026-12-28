@@ -22,6 +22,11 @@ providers:
   # anthropic:
   #   api_key: sk-ant-...
   #   base_url: https://...
+  # openai: {}                  # OpenAI's models run in Codex, with its own sign-in or an api_key
+  # Another provider can be told which to use:
+  # other:
+  #   base_url: https://...
+  #   harness: codex            # claude or codex
 
 agents:
   coder:

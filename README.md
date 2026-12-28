@@ -2,15 +2,16 @@
 
 # TurboClaw
 
-> AI agent orchestration for Claude Code — built with Bun and TypeScript
+> AI agent orchestration for Claude Code and Codex — built with Bun and TypeScript
 
-TurboClaw runs multiple Claude Code agents simultaneously, each with their own Telegram bot, skills, memory, and scheduled tasks. A long-running daemon handles the queue, heartbeats, and scheduling. A concise CLI manages everything else.
+TurboClaw runs multiple Claude Code and Codex agents simultaneously, each with their own Telegram bot, skills, memory, and scheduled tasks. A long-running daemon handles the queue, heartbeats, and scheduling. A concise CLI manages everything else.
 
 ## Why TurboClaw?
 
 [OpenClaw](https://github.com/openclaw) was the inspiration, but it was too buggy and poorly documented to rely on. TurboClaw is a clean rewrite with different priorities:
 
 - **Uses Claude Code** — works with your existing Claude Code subscription, within Anthropic's terms of service. No API key required, no risk of account issues.
+- **Or Codex** — choose an OpenAI model and the agent runs in Codex instead, on your ChatGPT plan or an API key.
 - **Built on Bun** — fast startup, native TypeScript, low memory footprint. Runs comfortably on a Raspberry Pi or any modest VPS.
 - **Simple by design** — one config file, one daemon process, one CLI. No Kubernetes, no message broker, no database.
 - **Actually documented** — every command has help text, setup is interactive, and the code is readable.
@@ -20,7 +21,7 @@ TurboClaw runs multiple Claude Code agents simultaneously, each with their own T
 - **Multiple agents** — Each agent has its own bot token, working directory, and identity
 - **Web dashboard** — See and manage agents, skills, jobs, activity and settings in a browser
 - **Telegram integration** — Direct chat with each agent; whitelist-based auth (no pairing)
-- **Streaming responses** — Live updates as Claude generates, with typing indicator
+- **Streaming responses** — Live updates as the agent writes, with typing indicator
 - **Media support** — Voice messages (with transcription), photos, and documents
 - **Voice transcription** — Any OpenAI-compatible provider (OpenAI, Groq, Mistral Voxtral…)
 - **Task scheduler** — Built-in cron system; no system cron needed
@@ -34,6 +35,8 @@ TurboClaw runs multiple Claude Code agents simultaneously, each with their own T
 ## How it works
 
 TurboClaw runs agents using **Claude Code** — the same tool you use interactively in your terminal. Each agent is a Claude Code process running in its own working directory, managed by TurboClaw's daemon. Because it drives Claude Code rather than calling the API directly, it works within your existing subscription and Anthropic's terms of service.
+
+Agents that use OpenAI's models run in **Codex**, OpenAI's equivalent. See [OpenAI models](#openai-models).
 
 **Prerequisites:**
 - [Claude Code](https://claude.ai/download) installed and authenticated (`claude --version` should work)
@@ -101,6 +104,7 @@ providers:
   # anthropic:
   #   api_key: sk-ant-...
   #   base_url: https://...
+  # openai: {}                  # runs in Codex: see "OpenAI models"
 
 agents:
   coder:
@@ -358,7 +362,29 @@ agents:
     mcp_servers: [calendar]
 ```
 
-An agent with an `mcp_servers` list gets those servers and no others. Without one, it gets whatever Claude Code is already set up with.
+An agent with an `mcp_servers` list gets those servers and no others. Without one, it gets whatever Claude Code (or Codex) is already set up with. Codex can't use the older `type: sse` servers.
+
+## OpenAI models
+
+Add a provider called `openai`, and choose one of its models for an agent:
+
+```yaml
+providers:
+  openai: {}                    # uses Codex's own sign-in...
+  # openai:
+  #   api_key: sk-...           # ...or a key
+
+agents:
+  coder:
+    provider: openai
+    model: gpt-6.2-sol          # the dashboard lists the ones Codex offers
+```
+
+These agents run in [Codex](https://learn.chatgpt.com/docs/app-server). TurboClaw installs it with Bun the first time it's needed, if it isn't there already. To use a ChatGPT plan rather than a key, sign in once as the user TurboClaw runs as: `codex login --device-auth` (it may be in `~/.bun/bin`).
+
+Everything else is the same: Telegram, jobs, heartbeats, `AGENTS.md`, memory, skills, MCP servers and activity. As with Claude Code, an agent can use any tool without asking. If you change an agent from one to the other, it keeps its files and memories but starts a new conversation, and goes back to its old one if you change it back.
+
+A provider with another name runs in Claude Code unless its address is OpenAI's. To choose for yourself, set `harness: codex` or `harness: claude` on the provider. For Codex, its address must support OpenAI's Responses API.
 
 ## Crash Protection
 
@@ -395,7 +421,11 @@ src/
     index.ts                 # Config loader and Zod schema
     edit.ts                  # Changes config.yaml, keeping its comments
   daemon/index.ts            # Foreground daemon, queue polling, scheduler loop
-  agents/executor.ts         # Claude Code executor with streaming callbacks
+  agents/
+    executor.ts              # Runs agents, in Claude Code itself or by way of codex.ts
+    harness.ts               # Which program an agent runs in, and installing Codex
+    codex.ts                 # Runs an agent in Codex
+    session-runner.ts        # Talks to Codex's process, and sees that it ends
   channels/
     telegram.ts              # Bot listener, TelegramStreamer, whitelist auth
     bots.ts                  # Starts and stops bots as settings change
@@ -411,6 +441,7 @@ src/
     crash-guard.ts           # Crash loop detection
     transcription.ts         # OpenAI-compatible audio transcription client
     skills.ts                # Finding, linking and sharing skills
+    harness-sessions.ts      # Which Codex conversation belongs to which session
     mcp.ts                   # Gives agents their MCP servers, and tests them
     history.ts               # Record of every run and check
     versions.ts              # Previous versions, for undo

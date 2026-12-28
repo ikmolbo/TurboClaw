@@ -9,6 +9,7 @@ import path from "path";
 import { MODEL_SHORTHANDS, expandPath, loadConfig, parseConfig, unexpandPath, type Config, type McpServerConfig } from "../config";
 import { editConfig, setValue } from "../config/edit";
 import type { McpStatuses } from "../agents/executor";
+import { harnessFor } from "../agents/harness";
 import { createBot } from "../channels/telegram";
 import { createAgent } from "../cli/commands/agents";
 import { hashText, isInside, lstatOrNull, writeFileAtomic } from "../lib/files";
@@ -58,7 +59,7 @@ export function joinCommand(parts: string[]): string {
 }
 
 const isLoginError = (error = "") =>
-  /not logged in|run \/login|authentication_error|invalid api key|token has expired|invalid bearer|\b401\b/i.test(error);
+  /not logged in|run \/login|authentication_error|invalid api key|token has expired|invalid bearer|incorrect api key|\b401\b/i.test(error);
 
 type McpResult = { tools: string[]; error: string | null; at: number };
 
@@ -93,6 +94,7 @@ export class Api {
       case "POST power/*": return this.power(id);
 
       case "GET agents/*/files": return this.agentFiles(id);
+      case "GET models": return this.models(query.get("provider") ?? "");
       case "GET new-agent": return this.newAgentFiles();
       case "POST agents": return this.createAgent(body);
       case "PUT agents/*": return this.saveAgent(id, body);
@@ -189,10 +191,11 @@ export class Api {
       const status = bots.status.get(id);
       const doing = active.find((r) => r.agentId === id);
       const last = lastRun.get(id) ?? null;
+      const isCodex = harnessFor(a.provider, config.providers[a.provider]) === "codex";
       const mcp = (a.mcp_servers ?? []).filter((m) => Object.hasOwn(config.mcp_servers, m));
 
       if (status?.error && !this.options.power.paused()) problems.push({ id: `bot:${id}:${status.error}`, title: `${a.name}’s Telegram bot isn’t connected`, why: `${status.error}.`, page: "agent", about: id, past: false });
-      if (last?.status === "failed" && isLoginError(last.error)) problems.push({ id: `login:${last.id}`, title: `${a.name} isn’t signed in to Claude`, why: "Its last run was refused. Sign in again on the machine TurboClaw runs on, or replace its key.", page: "settings", past: true });
+      if (last?.status === "failed" && isLoginError(last.error)) problems.push({ id: `login:${last.id}`, title: `${a.name} isn’t signed in to ${isCodex ? "OpenAI" : "Claude"}`, why: isCodex ? "Its last run was refused. Add an OpenAI key under Keys, or run “codex login --device-auth” on the machine TurboClaw runs on." : "Its last run was refused. Sign in again on the machine TurboClaw runs on, or replace its key.", page: "settings", past: true });
       if (fs.existsSync(path.join(a.working_directory, "CLAUDE.md")) && fs.existsSync(path.join(a.working_directory, "AGENTS.md"))) {
         problems.push({ id: `files:${id}`, title: `${a.name} has two instruction files`, why: "Only CLAUDE.md is used. Delete one of CLAUDE.md and AGENTS.md from its folder.", page: "agent", about: id, past: false });
       }
@@ -289,7 +292,7 @@ export class Api {
         voice: { enabled: config.transcription?.enabled ?? false, provider: config.transcription?.provider ?? "", model: config.transcription?.model ?? "" },
         users: config.allowed_users ?? [],
         providers: Object.entries(config.providers).map(([name, p]) => ({
-          name, end: lastFew(p.api_key), url: p.base_url ?? "",
+          name, end: lastFew(p.api_key), url: p.base_url ?? "", harness: harnessFor(name, p),
           usedBy: [...agents.filter((a) => a.provider === name).map((a) => a.name), ...(config.transcription?.enabled && config.transcription.provider === name ? ["Voice messages"] : [])],
         })),
         env: Object.entries(config.env).map(([name, value]) => ({ name, end: lastFew(value) })),
@@ -437,6 +440,24 @@ export class Api {
     ];
   }
 
+  private async models(provider: string): Promise<T.Models> {
+    const { config } = await this.config();
+    if (harnessFor(provider, config.providers[provider]) === "claude") return { models: Object.values(MODEL_SHORTHANDS) };
+    const { ready, error } = this.options.codex.prepare();
+    if (!ready) return { models: [], ...(error ? { error } : { installing: true }) };
+    try {
+      return { models: await this.options.codex.models() };
+    } catch (error) {
+      logger.warn("Could not list Codex's models", error);
+      return { models: [], error: "Codex couldn’t list its models." };
+    }
+  }
+
+  /** So that Codex is there by the time the agent is first asked something. */
+  private prepareFor(config: Config, provider: string) {
+    if (harnessFor(provider, config.providers[provider]) === "codex") this.options.codex.prepare();
+  }
+
   private checkAgent(config: Config, input: any): T.AgentInput {
     const agent: T.AgentInput = {
       name: text(input.name).trim(), about: text(input.about).trim(), provider: text(input.provider), model: text(input.model).trim(),
@@ -500,6 +521,7 @@ export class Api {
       this.writeAgentFiles(dir, files);
     });
     await this.reload();
+    this.prepareFor(config, input.provider);
     return { undo, id };
   }
 
@@ -541,6 +563,7 @@ export class Api {
       });
     });
     await this.reload();
+    this.prepareFor(config, input.provider);
     return { undo, id };
   }
 
@@ -1113,11 +1136,13 @@ export class Api {
       if (!value) throw new UserError("Enter a value.");
     } else {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) throw new UserError("Use letters, numbers and dashes for the name.");
-      if (!value && !Object.hasOwn(config.providers, name) && !text(body.url)) throw new UserError("Enter a key.");
+      // Without a key, Codex uses its own sign-in
+      if (!value && name !== "openai" && !Object.hasOwn(config.providers, name) && !text(body.url)) throw new UserError("Enter a key.");
       if (text(body.url) && !/^https?:\/\//.test(text(body.url))) throw new UserError("Enter a full web address, starting with https://.");
     }
     await this.changeKey((doc) => {
       if (body.kind === "env") return setValue(doc, ["env", name], value);
+      if (!Object.hasOwn(config.providers, name)) setValue(doc, ["providers", name], {});
       if (value) setValue(doc, ["providers", name, "api_key"], value);
       if (text(body.url)) setValue(doc, ["providers", name, "base_url"], text(body.url).trim());
     });

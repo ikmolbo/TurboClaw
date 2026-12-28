@@ -515,7 +515,9 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
       if (dashboard || !config.dashboard?.enabled) return;
       try {
         const { startDashboard } = await import("../dashboard/server");
-        dashboard = startDashboard({ baseDir, configPath, tasksDir, queueDir, config: () => config, history, bots, reload: reloadConfig, power });
+        const { findCodex, prepareCodex } = await import("../agents/harness");
+        const codex = { prepare: () => prepareCodex(), models: async () => (await import("../agents/codex")).codexModels(findCodex()!) };
+        dashboard = startDashboard({ baseDir, configPath, tasksDir, queueDir, config: () => config, history, bots, reload: reloadConfig, power, codex });
       } catch (error) {
         // Its address may not be ready yet, soon after the machine starts
         logger.error("The dashboard could not start. Trying again in a minute", error);

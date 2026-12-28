@@ -187,8 +187,18 @@ export interface Settings {
   historyDays: number;
   voice: { enabled: boolean; provider: string; model: string };
   users: number[];
-  providers: (Secret & { url: string; usedBy: string[] })[];
+  /** Each with the program that runs its models. */
+  providers: (Secret & { url: string; harness: "claude" | "codex"; usedBy: string[] })[];
   env: Secret[];
+}
+
+/** The models a provider's agents can choose from, best first. */
+export interface Models {
+  models: string[];
+  /** Codex is being installed, so ask again soon. */
+  installing?: boolean;
+  /** Why there is no list. */
+  error?: string;
 }
 
 export interface SettingsInput {
