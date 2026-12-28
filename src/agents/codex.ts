@@ -10,30 +10,17 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import type { Config, McpServerConfig } from "../config";
+import type { McpServerConfig } from "../config";
 import type { Usage } from "../lib/history";
 import { nativeSession, saveNativeSession } from "../lib/harness-sessions";
 import { agentMcpServers } from "../lib/mcp";
 import { agentSkillsDir } from "../lib/skills";
-import type { ExecuteOptions, StreamingCallbacks, StreamingHandle } from "./executor";
+import type { StreamingHandle } from "./executor";
+import type { HarnessRun } from "./harness-run";
 import { Messages, RpcError, runConversation } from "./session-runner";
 
 const KEY_VARIABLE = "TURBOCLAW_PROVIDER_KEY";
 const CLIENT = { clientInfo: { name: "turboclaw", title: "TurboClaw", version: "1.0.0" }, capabilities: null };
-
-export interface CodexRun {
-  /** Path of Codex. */
-  program: string;
-  cwd: string;
-  message: string;
-  env: NodeJS.ProcessEnv;
-  /** The date, the agent's ID and its folders. */
-  systemContext: string;
-  provider?: Config["providers"][string];
-  model: string;
-  options: ExecuteOptions;
-  callbacks: StreamingCallbacks;
-}
 
 /** As for Claude's agents, any tool may be used, and slow ones are waited for. */
 const MCP_SETTINGS = { default_tools_approval_mode: "approve", startup_timeout_sec: 60, tool_timeout_sec: 3600 };
@@ -78,7 +65,7 @@ export function codexToolUses(item: any): { name: string; input: Record<string, 
   }
 }
 
-export function runCodex(run: CodexRun): StreamingHandle {
+export function runCodex(run: HarnessRun): StreamingHandle {
   const { cwd, message, callbacks, options, provider, model } = run;
   const env: Record<string, string | undefined> = { ...run.env };
   const key = provider?.api_key ?? (provider?.base_url ? undefined : env.OPENAI_API_KEY);

@@ -9,7 +9,7 @@ import path from "path";
 import { MODEL_SHORTHANDS, expandPath, loadConfig, parseConfig, unexpandPath, type Config, type McpServerConfig } from "../config";
 import { editConfig, setValue } from "../config/edit";
 import type { McpStatuses } from "../agents/executor";
-import { harnessFor } from "../agents/harness";
+import { harnessFor, harnessTitle } from "../agents/harness";
 import { createBot } from "../channels/telegram";
 import { createAgent } from "../cli/commands/agents";
 import { hashText, isInside, lstatOrNull, writeFileAtomic } from "../lib/files";
@@ -59,7 +59,7 @@ export function joinCommand(parts: string[]): string {
 }
 
 const isLoginError = (error = "") =>
-  /not logged in|run \/login|authentication_error|invalid api key|token has expired|invalid bearer|incorrect api key|\b401\b/i.test(error);
+  /not logged in|run \/login|authentication_error|invalid (api )?key|token has expired|invalid bearer|incorrect api key|\b401\b/i.test(error);
 
 type McpResult = { tools: string[]; error: string | null; at: number };
 
@@ -191,11 +191,16 @@ export class Api {
       const status = bots.status.get(id);
       const doing = active.find((r) => r.agentId === id);
       const last = lastRun.get(id) ?? null;
-      const isCodex = harnessFor(a.provider, config.providers[a.provider]) === "codex";
+      const harness = harnessFor(a.provider, config.providers[a.provider]);
+      const signIn = {
+        claude: { to: "Claude", how: "Sign in again on the machine TurboClaw runs on, or replace its key." },
+        codex: { to: "OpenAI", how: "Add an OpenAI key under Keys, or run “codex login --device-auth” on the machine TurboClaw runs on." },
+        opencode: { to: a.provider, how: `Replace the key for ${a.provider} under Keys.` },
+      }[harness];
       const mcp = (a.mcp_servers ?? []).filter((m) => Object.hasOwn(config.mcp_servers, m));
 
       if (status?.error && !this.options.power.paused()) problems.push({ id: `bot:${id}:${status.error}`, title: `${a.name}’s Telegram bot isn’t connected`, why: `${status.error}.`, page: "agent", about: id, past: false });
-      if (last?.status === "failed" && isLoginError(last.error)) problems.push({ id: `login:${last.id}`, title: `${a.name} isn’t signed in to ${isCodex ? "OpenAI" : "Claude"}`, why: isCodex ? "Its last run was refused. Add an OpenAI key under Keys, or run “codex login --device-auth” on the machine TurboClaw runs on." : "Its last run was refused. Sign in again on the machine TurboClaw runs on, or replace its key.", page: "settings", past: true });
+      if (last?.status === "failed" && isLoginError(last.error)) problems.push({ id: `login:${last.id}`, title: `${a.name} isn’t signed in to ${signIn.to}`, why: `Its last run was refused. ${signIn.how}`, page: "settings", past: true });
       if (fs.existsSync(path.join(a.working_directory, "CLAUDE.md")) && fs.existsSync(path.join(a.working_directory, "AGENTS.md"))) {
         problems.push({ id: `files:${id}`, title: `${a.name} has two instruction files`, why: "Only CLAUDE.md is used. Delete one of CLAUDE.md and AGENTS.md from its folder.", page: "agent", about: id, past: false });
       }
@@ -442,20 +447,22 @@ export class Api {
 
   private async models(provider: string): Promise<T.Models> {
     const { config } = await this.config();
-    if (harnessFor(provider, config.providers[provider]) === "claude") return { models: Object.values(MODEL_SHORTHANDS) };
-    const { ready, error } = this.options.codex.prepare();
+    const harness = harnessFor(provider, config.providers[provider]);
+    if (harness === "claude") return { models: Object.values(MODEL_SHORTHANDS) };
+    const { ready, error } = this.options.harnesses.prepare(harness);
     if (!ready) return { models: [], ...(error ? { error } : { installing: true }) };
     try {
-      return { models: await this.options.codex.models() };
+      return { models: await this.options.harnesses.models(harness, provider, config.providers[provider]) };
     } catch (error) {
-      logger.warn("Could not list Codex's models", error);
-      return { models: [], error: "Codex couldn’t list its models." };
+      logger.warn("Could not list the models", { provider, error: (error as Error).message });
+      return { models: [], error: `Couldn’t get the list of models from ${harness === "codex" ? harnessTitle(harness) : provider}. You can type the name of one.` };
     }
   }
 
-  /** So that Codex is there by the time the agent is first asked something. */
+  /** So that its harness is there by the time the agent is first asked something. */
   private prepareFor(config: Config, provider: string) {
-    if (harnessFor(provider, config.providers[provider]) === "codex") this.options.codex.prepare();
+    const harness = harnessFor(provider, config.providers[provider]);
+    if (harness !== "claude") this.options.harnesses.prepare(harness);
   }
 
   private checkAgent(config: Config, input: any): T.AgentInput {

@@ -5,10 +5,10 @@ import os from "os";
 import path from "path";
 import { codexModels } from "../../src/agents/codex";
 import { executePrompt, executePromptStreaming, type ExecutionResult, type McpStatuses, type ToolUseEvent } from "../../src/agents/executor";
-import { INSTALL_COMMAND, ensureCodex, findCodex, prepareCodex } from "../../src/agents/harness";
+import { ensureHarness, findHarness, installCommand, prepareHarness } from "../../src/agents/harness";
 
 const HOME = process.env.TURBOCLAW_TEST_HOME!;
-if (!HOME || os.homedir() !== HOME) throw new Error("Run codex.test.ts instead: it gives these tests a home folder of their own");
+if (!HOME || os.homedir() !== HOME) throw new Error("Run harness.test.ts instead: it gives these tests a home folder of their own");
 
 const FAKE = path.join(import.meta.dir, "fake-codex.ts");
 const program = path.join(HOME, "bin", "codex");
@@ -126,19 +126,19 @@ describe("installing Codex", () => {
 
   test("installs it once, however many agents are waiting", async () => {
     const bun = fakeBun(`sleep 0.2; mkdir -p "$BUN_INSTALL/bin"; touch "$BUN_INSTALL/bin/codex"`);
-    expect(findCodex()).toBeUndefined();
-    expect(prepareCodex(bun)).toEqual({ ready: false });
-    expect(await Promise.all([ensureCodex(bun), ensureCodex(bun)])).toEqual([installed(), installed()]);
-    expect(installs()).toEqual([INSTALL_COMMAND.replace("bun ", "")]);
-    expect(prepareCodex(bun)).toEqual({ ready: true });
+    expect(findHarness("codex")).toBeUndefined();
+    expect(prepareHarness("codex", bun)).toEqual({ ready: false });
+    expect(await Promise.all([ensureHarness("codex", bun), ensureHarness("codex", bun)])).toEqual([installed(), installed()]);
+    expect(installs()).toEqual([installCommand("codex").replace("bun ", "")]);
+    expect(prepareHarness("codex", bun)).toEqual({ ready: true });
   });
 
   test("says why it couldn't, and only tries again when asked", async () => {
     const bun = fakeBun(`echo "error: no space left" >&2; exit 1`);
-    await expect(ensureCodex(bun)).rejects.toThrow("Codex could not be installed (no space left)");
-    expect(prepareCodex(bun).error).toContain("no space left");
+    await expect(ensureHarness("codex", bun)).rejects.toThrow("Codex could not be installed (no space left)");
+    expect(prepareHarness("codex", bun).error).toContain("no space left");
     expect(installs()).toHaveLength(1);
-    await expect(ensureCodex(bun)).rejects.toThrow("no space left");
+    await expect(ensureHarness("codex", bun)).rejects.toThrow("no space left");
     expect(installs()).toHaveLength(2);
   });
 });

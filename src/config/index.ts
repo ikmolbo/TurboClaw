@@ -92,7 +92,7 @@ export const ConfigSchema = z
           api_key: z.string().optional(),
           base_url: z.string().optional(),
           /** The program that runs its models. Worked out from the provider when missing. */
-          harness: z.enum(["claude", "codex"]).optional(),
+          harness: z.enum(["claude", "codex", "opencode"]).optional(),
         })
       )
       .nullable()

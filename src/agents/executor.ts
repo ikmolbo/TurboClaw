@@ -11,7 +11,8 @@ import { mcpArgs } from "../lib/mcp";
 import type { Usage } from "../lib/history";
 import { DRAIN_MS } from "../lib/processes";
 import { isNewToClaude } from "../lib/harness-sessions";
-import { INSTALL_COMMAND, agentHarness, ensureCodex, findCodex } from "./harness";
+import { agentHarness, ensureHarness, findHarness, harnessTitle, installCommand, type OtherHarness } from "./harness";
+import type { HarnessRun } from "./harness-run";
 
 const logger = createLogger("executor");
 
@@ -134,29 +135,30 @@ function baseEnv(options: ExecuteOptions): NodeJS.ProcessEnv {
   return env;
 }
 
-/** Said only to Codex, whose own instructions are for someone watching a terminal. */
+/** Said only to other harnesses, whose own instructions are for someone watching a terminal. */
 const REPLY_CONTEXT = `Your last message is sent to the person as your reply, in Markdown. They may not see anything you write before it, or the output of your commands, so put everything they need in it. Nobody can answer questions or give approval while you work: if you need something, ask in your reply.`;
 
-/** Run a request in Codex. It reports back exactly as Claude Code does. */
-function executeCodex(workingDirectory: string, message: string, callbacks: StreamingCallbacks, options: ExecuteOptions): StreamingHandle {
+/** Run a request in Codex or OpenCode. It reports back exactly as Claude Code does. */
+function executeElsewhere(harness: OtherHarness, workingDirectory: string, message: string, callbacks: StreamingCallbacks, options: ExecuteOptions): StreamingHandle {
   let handle: StreamingHandle | undefined;
   let cancelled = false;
   const start = async () => {
-    let program = findCodex();
+    let program = findHarness(harness);
     if (!program) {
-      callbacks.onToolUse?.({ name: "Bash", input: { command: INSTALL_COMMAND, description: "Installing Codex" } });
-      program = await ensureCodex();
+      callbacks.onToolUse?.({ name: "Bash", input: { command: installCommand(harness), description: `Installing ${harnessTitle(harness)}` } });
+      program = await ensureHarness(harness);
     }
     const agent = options.config!.agents[options.agentId!]!;
     const folders = extraFolders(options);
     // Loaded only when used, so a problem in it can't affect Claude's agents
-    const { runCodex } = await import("./codex");
+    const begin = harness === "codex" ? (await import("./codex")).runCodex : (await import("./opencode")).runOpenCode;
     if (cancelled) return;
-    handle = runCodex({
+    const run: HarnessRun = {
       program, cwd: workingDirectory, message, env: baseEnv(options), options, callbacks,
-      provider: options.config!.providers[agent.provider], model: agent.model,
+      providerName: agent.provider, provider: options.config!.providers[agent.provider], model: agent.model,
       systemContext: `${buildSystemContext(options.agentId, folders, ensureFilesDir(workingDirectory))}\n\n${REPLY_CONTEXT}`,
-    });
+    };
+    handle = begin(run);
   };
   start().catch((error) => {
     if (!cancelled) callbacks.onError(error instanceof Error ? error : new Error(String(error)));
@@ -167,7 +169,7 @@ function executeCodex(workingDirectory: string, message: string, callbacks: Stre
       if (cancelled) return;
       cancelled = true;
       // Not started yet. An installation carries on, ready for next time
-      queueMicrotask(() => callbacks.onComplete({ success: false, error: "Codex was stopped before it finished", exitCode: 1 }));
+      queueMicrotask(() => callbacks.onComplete({ success: false, error: `${harnessTitle(harness)} was stopped before it finished`, exitCode: 1 }));
     },
   };
 }
@@ -277,10 +279,11 @@ export async function executePrompt(
   message: string,
   options: ExecuteOptions & { onStart?: (handle: StreamingHandle) => void } = {}
 ): Promise<ExecutionResult> {
-  if (agentHarness(options.config, options.agentId) === "codex") {
-    logger.info("Executing Codex", { workingDir: workingDirectory, messageLength: message.length, agentId: options.agentId });
+  const harness = agentHarness(options.config, options.agentId);
+  if (harness !== "claude") {
+    logger.info(`Executing ${harnessTitle(harness)}`, { workingDir: workingDirectory, messageLength: message.length, agentId: options.agentId });
     return new Promise((resolve) => {
-      const handle = executeCodex(workingDirectory, message, {
+      const handle = executeElsewhere(harness, workingDirectory, message, {
         onChunk: () => {},
         onComplete: resolve,
         onError: (error) => resolve({ success: false, error: error.message, exitCode: -1 }),
@@ -413,9 +416,10 @@ export function executePromptStreaming(
   callbacks: StreamingCallbacks,
   options: ExecuteOptions = {}
 ): StreamingHandle {
-  if (agentHarness(options.config, options.agentId) === "codex") {
-    logger.info("Executing Codex (streaming)", { workingDir: workingDirectory, messageLength: message.length, agentId: options.agentId });
-    return executeCodex(workingDirectory, message, callbacks, options);
+  const harness = agentHarness(options.config, options.agentId);
+  if (harness !== "claude") {
+    logger.info(`Executing ${harnessTitle(harness)} (streaming)`, { workingDir: workingDirectory, messageLength: message.length, agentId: options.agentId });
+    return executeElsewhere(harness, workingDirectory, message, callbacks, options);
   }
 
   const { claudePath, args, env } = buildSpawnParams(workingDirectory, message, options);

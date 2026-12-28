@@ -1,22 +1,23 @@
 # Working on TurboClaw
 
-TurboClaw runs Claude Code and Codex agents, each with its own Telegram bot, skills, memory and jobs. `README.md` explains it to people using it. This file is for working on the code.
+TurboClaw runs Claude Code, Codex and OpenCode agents, each with its own Telegram bot, skills, memory and jobs. `README.md` explains it to people using it. This file is for working on the code.
 
 ## How it fits together
 
-One process, the daemon (`src/daemon/index.ts`), does everything. Once a second it takes the next message from a queue of files, and runs `claude` in that agent's working directory (`src/agents/executor.ts`). Agents that use OpenAI's models run in Codex instead (`src/agents/codex.ts`), and the executor reports both in the same way, so nothing else needs to know which it was.
+One process, the daemon (`src/daemon/index.ts`), does everything. Once a second it takes the next message from a queue of files, and runs `claude` in that agent's working directory (`src/agents/executor.ts`). Agents that use OpenAI's models run in Codex instead (`codex.ts`), and anyone else's in OpenCode (`opencode.ts`). The executor reports all three in the same way, so nothing else needs to know which it was.
 
 - Messages reach the queue from Telegram (`src/channels/`), jobs (`src/scheduler/`), heartbeats, or `turboclaw send`. An agent handles one at a time.
 - `config.yaml` is the only source of settings. The daemon reads it again every minute, and straight after a change in the dashboard.
 - State is plain files in `~/.turboclaw`. There is no database.
 - The dashboard's server (`src/dashboard/`) runs inside the daemon, and is only loaded when `dashboard.enabled` is on.
 
-## Codex
+## Codex and OpenCode
 
-- It is driven through `codex app-server`. The [docs](https://learn.chatgpt.com/docs/app-server.md) explain it, and `codex app-server generate-ts --out <folder>` writes the types for the installed version.
-- `harness.ts` pins the version that gets installed. After changing it, try a real Codex, with a provider whose `base_url` is a stand-in for OpenAI's Responses API: `tests/agents/fake-codex.ts` only knows what we think Codex does.
-- Codex picks its own conversation IDs, kept in `~/.turboclaw/state/harness-sessions.json`.
-- What Claude's agents may do, Codex's should too: when adding an option for one, add it for the other.
+- Codex is driven through `codex app-server`. The [docs](https://learn.chatgpt.com/docs/app-server.md) explain it, and `codex app-server generate-ts --out <folder>` writes the types for the installed version.
+- OpenCode is driven through `opencode acp`, the [Agent Client Protocol](https://agentclientprotocol.com). What a run used is read from its database, because the protocol only reports the last step.
+- `harness.ts` pins the versions that get installed. After changing one, try the real program, with a provider whose `base_url` is a stand-in for the model: the fakes in `tests/agents` only know what we think it does.
+- Both pick their own conversation IDs, kept in `~/.turboclaw/state/harness-sessions.json`.
+- What Claude's agents may do, the others' should too: when adding an option for one, add it for all three.
 
 ## Rules that are easy to break
 

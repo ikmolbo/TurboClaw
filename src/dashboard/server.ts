@@ -11,6 +11,7 @@ import { fileURLToPath } from "url";
 import type { Config } from "../config";
 import type { Bots } from "../channels/bots";
 import type { McpStatuses } from "../agents/executor";
+import type { OtherHarness } from "../agents/harness";
 import type { History } from "../lib/history";
 import { isInside } from "../lib/files";
 import { createLogger } from "../lib/logger";
@@ -33,10 +34,11 @@ export interface PowerControls {
   restart: () => void;
 }
 
-export interface CodexControls {
-  /** Install it in the background if it's missing. */
-  prepare: () => { ready: boolean; error?: string };
-  models: () => Promise<string[]>;
+/** The programs, besides Claude Code, that run agents. */
+export interface HarnessControls {
+  /** Install one in the background if it's missing. */
+  prepare: (harness: OtherHarness) => { ready: boolean; error?: string };
+  models: (harness: OtherHarness, providerName: string, provider: Config["providers"][string] | undefined) => Promise<string[]>;
 }
 
 export interface DashboardOptions {
@@ -51,8 +53,7 @@ export interface DashboardOptions {
   /** Apply settings that were just saved. */
   reload: () => Promise<void>;
   power: PowerControls;
-  /** Codex, which runs OpenAI's models. */
-  codex: CodexControls;
+  harnesses: HarnessControls;
   buildDir?: string;
 }
 

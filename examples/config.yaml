@@ -23,10 +23,10 @@ providers:
   #   api_key: sk-ant-...
   #   base_url: https://...
   # openai: {}                  # OpenAI's models run in Codex, with its own sign-in or an api_key
-  # Another provider can be told which to use:
-  # other:
-  #   base_url: https://...
-  #   harness: codex            # claude or codex
+  # openrouter:                 # any other provider's run in OpenCode
+  #   api_key: sk-or-...
+  #   base_url: https://...     # if OpenCode doesn't know the provider
+  #   harness: claude           # to choose for yourself: claude, codex or opencode
 
 agents:
   coder:

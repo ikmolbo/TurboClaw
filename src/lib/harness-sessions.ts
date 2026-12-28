@@ -1,6 +1,6 @@
 /**
- * Codex chooses its own session IDs, so this remembers which one belongs to each
- * of TurboClaw's sessions.
+ * Codex and OpenCode choose their own session IDs, so this remembers which one
+ * belongs to each of TurboClaw's sessions.
  *
  * A session that only Claude Code has used has no entry: it uses our ID.
  */
@@ -9,12 +9,13 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { writeFileAtomic } from "./files";
-import type { Harness } from "../agents/harness";
+import type { OtherHarness } from "../agents/harness";
 
 interface Entry {
   /** Claude Code has this session too, from before or after a change of model. */
   claude?: boolean;
   codex?: string;
+  opencode?: string;
   at: number;
 }
 
@@ -39,12 +40,12 @@ function save(file: string, sessionId: string, entry: Omit<Entry, "at">): void {
 }
 
 /** The harness's own ID for this session, if it has had it before. */
-export function nativeSession(harness: Exclude<Harness, "claude">, sessionId: string, file = sessionsFile()): string | undefined {
+export function nativeSession(harness: OtherHarness, sessionId: string, file = sessionsFile()): string | undefined {
   return load(file)[sessionId]?.[harness];
 }
 
 /** `isNew` is false when the session was there already, which without an entry means in Claude Code. */
-export function saveNativeSession(harness: Exclude<Harness, "claude">, sessionId: string, nativeId: string, isNew: boolean, file = sessionsFile()): void {
+export function saveNativeSession(harness: OtherHarness, sessionId: string, nativeId: string, isNew: boolean, file = sessionsFile()): void {
   const { at: _at, ...entry } = load(file)[sessionId] ?? { at: 0, ...(!isNew && { claude: true }) };
   save(file, sessionId, { ...entry, [harness]: nativeId });
 }

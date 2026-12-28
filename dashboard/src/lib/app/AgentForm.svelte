@@ -32,7 +32,7 @@
 	/* svelte-ignore state_referenced_locally */
 	const start = {
 		name: agent?.name ?? '', about: agent?.about ?? '', provider: agent?.provider ?? firstProvider?.name ?? '',
-		model: agent?.model ?? (firstProvider?.harness === 'codex' ? '' : s.settings.defaultModel), folder: agent?.folder ?? '', extraFolders: (agent?.extraFolders ?? []).map(({ path, about }) => ({ path, about })), memory: agent?.memory ?? 'own',
+		model: agent?.model ?? (firstProvider && firstProvider.harness !== 'claude' ? '' : s.settings.defaultModel), folder: agent?.folder ?? '', extraFolders: (agent?.extraFolders ?? []).map(({ path, about }) => ({ path, about })), memory: agent?.memory ?? 'own',
 		skills: agent?.skills ?? [], mcp: agent?.mcp ?? [], heartbeat: String(agent?.heartbeat ?? 0),
 		texts: { instructions: files.instructions.text, heartbeat: files.heartbeat.text, memories: files.memories.text }
 	};
@@ -50,8 +50,9 @@
 	let done = $state(false);
 	const changed = $derived(!done && plain(draft) !== original);
 
-	// Each provider has its own models. Claude's are known; Codex is asked for OpenAI's
+	// Each provider has its own models. Claude's are known; the others are asked for
 	const harness = $derived(s.settings.providers.find((p) => p.name === draft.provider)?.harness ?? 'claude');
+	const title = $derived(harness === 'codex' ? 'Codex' : 'OpenCode');
 	let listed = $state<Models>({ models: [] });
 	let loading = $state(false);
 	const models = $derived(harness === 'claude' ? s.models : listed.models);
@@ -60,6 +61,7 @@
 		const provider = draft.provider;
 		let timer: ReturnType<typeof setTimeout>;
 		let left = false;
+		listed = { models: [] };
 		const ask = async () => {
 			loading = true;
 			const result = await api<Models>('GET', `models?provider=${encodeURIComponent(provider)}`).catch((error: Error): Models => ({ models: [], error: error.message }));
@@ -80,7 +82,7 @@
 		const now = s.settings.providers.find((p) => p.name === name)?.harness;
 		// Its old model if it's going back, or else the new provider's first, once they are known
 		if (name === start.provider) draft.model = start.model;
-		else draft.model = now === 'claude' ? (s.models.includes(s.settings.defaultModel) ? s.settings.defaultModel : (s.models[0] ?? '')) : (listed.models[0] ?? '');
+		else draft.model = now === 'claude' ? (s.models.includes(s.settings.defaultModel) ? s.settings.defaultModel : (s.models[0] ?? ''))  : '';
 	}
 	const beats = $derived.by(() => {
 		const known = [{ value: '0', label: 'Off' }, { value: '3600', label: 'Every hour' }, { value: '10800', label: 'Every 3 hours' }, { value: '21600', label: 'Every 6 hours' }, { value: '43200', label: 'Every 12 hours' }];
@@ -166,7 +168,7 @@
 				<Field.Field><Field.FieldLabel for="model">Model</Field.FieldLabel>
 					{#if models.length}<Pick id="model" bind:value={draft.model} options={[...new Set([...models, draft.model])].filter(Boolean)} />
 					{:else}<Input id="model" class="font-mono" placeholder={loading ? '' : 'The model’s full name'} bind:value={draft.model} />{/if}
-					{#if harness === 'codex'}<Field.FieldDescription class={listed.error ? 'text-destructive' : ''}>{listed.error ?? (listed.installing ? 'Installing Codex, which runs OpenAI’s models. This takes a minute or so.' : loading && !models.length ? 'Loading the list of models…' : 'Runs in Codex, OpenAI’s own agent. If you change an agent over, it keeps its files and memories, but starts a new conversation.')}</Field.FieldDescription>{/if}
+					{#if harness !== 'claude'}<Field.FieldDescription class={listed.error ? 'text-destructive' : ''}>{listed.error ?? (listed.installing ? `Installing ${title}, which runs these models. This takes a minute or so.` : loading && !models.length ? 'Loading the list of models…' : `Runs in ${title} instead of Claude Code. If you change an agent over, it keeps its files and memories, but starts a new conversation.`)}</Field.FieldDescription>{/if}
 				</Field.Field>
 				<Field.Field>
 					<Field.FieldLabel for="memory">Memory</Field.FieldLabel>

@@ -188,14 +188,14 @@ export interface Settings {
   voice: { enabled: boolean; provider: string; model: string };
   users: number[];
   /** Each with the program that runs its models. */
-  providers: (Secret & { url: string; harness: "claude" | "codex"; usedBy: string[] })[];
+  providers: (Secret & { url: string; harness: "claude" | "codex" | "opencode"; usedBy: string[] })[];
   env: Secret[];
 }
 
 /** The models a provider's agents can choose from, best first. */
 export interface Models {
   models: string[];
-  /** Codex is being installed, so ask again soon. */
+  /** The program that runs them is being installed, so ask again soon. */
   installing?: boolean;
   /** Why there is no list. */
   error?: string;

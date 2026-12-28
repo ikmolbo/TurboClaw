@@ -1,6 +1,6 @@
 /**
  * Starts a program that talks JSON-RPC over its input and output, and sees that
- * it ends. What is said to it is in codex.ts.
+ * it ends. What is said to it is in codex.ts and opencode.ts.
  */
 
 import { stripVTControlCharacters } from "util";

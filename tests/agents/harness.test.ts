@@ -3,17 +3,18 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { codexToolUses } from "../../src/agents/codex";
+import { opencodeToolUse } from "../../src/agents/opencode";
 import { harnessFor } from "../../src/agents/harness";
 import { Messages } from "../../src/agents/session-runner";
 import { isNewToClaude, nativeSession, saveNativeSession } from "../../src/lib/harness-sessions";
 
 /** Like the dashboard's tests, these need a home folder of their own. */
-test("agents in Codex", async () => {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "turboclaw-codex-")));
+test.each(["codex", "opencode"])("agents in %s", async (suite) => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "turboclaw-agents-")));
   try {
-    const { OPENAI_API_KEY: _key, BUN_INSTALL: _bun, CODEX_HOME: _codex, ...env } = process.env;
-    const proc = Bun.spawn([process.execPath, "test", path.join(import.meta.dir, "codex.suite.ts")], {
-      // Nothing else on the path, so that a real Codex is never found
+    const { OPENAI_API_KEY: _key, BUN_INSTALL: _bun, CODEX_HOME: _codex, XDG_DATA_HOME: _data, ...env } = process.env;
+    const proc = Bun.spawn([process.execPath, "test", path.join(import.meta.dir, `${suite}.suite.ts`)], {
+      // Nothing else on the path, so that a real one is never found
       env: { ...env, HOME: home, PATH: `${home}/bin:/usr/bin:/bin`, TURBOCLAW_TEST_HOME: home },
       stdout: "pipe",
       stderr: "pipe",
@@ -34,8 +35,9 @@ describe("harnessFor", () => {
     ["work", { base_url: "https://eu.api.openai.com/v1" }, "codex"],
     ["openai", { base_url: "http://localhost:8080/v1" }, "codex"],
     ["openai", { base_url: "https://example.com/anthropic" }, "claude"],
-    ["groq", { api_key: "k" }, "claude"],
-    ["fake", { base_url: "https://evil.example.com/https://api.openai.com/" }, "claude"],
+    ["groq", { api_key: "k" }, "opencode"],
+    ["zai", { base_url: "https://api.z.ai/api/anthropic" }, "claude"],
+    ["fake", { base_url: "https://evil.example.com/https://api.openai.com/" }, "opencode"],
     ["work", { base_url: "https://gateway.example.com", harness: "codex" }, "codex"],
     ["openai", { harness: "claude" }, "claude"],
   ] as const)("%s %o runs in %s", (name, provider, harness) => {
@@ -75,6 +77,10 @@ test("tools go by the names Claude uses", () => {
   expect(codexToolUses({ type: "fileChange", changes: [{ path: "/w/new", kind: { type: "add" } }, { path: "/w/old", kind: { type: "update" } }] }).map((u) => u.name)).toEqual(["Write", "Edit"]);
   expect(codexToolUses({ type: "mcpToolCall", server: "notes", tool: "add", arguments: { a: 1 } })).toEqual([{ name: "mcp__notes__add", input: { a: 1 } }]);
   expect(codexToolUses({ type: "reasoning" })).toEqual([]);
+
+  expect(opencodeToolUse("read", { filePath: "/w/a" })).toEqual({ name: "Read", input: { file_path: "/w/a" } });
+  expect(opencodeToolUse("apply_patch", { patchText: "*** Begin Patch\n*** Update File: b.ts\n" })).toEqual({ name: "Edit", input: { file_path: "b.ts" } });
+  expect(opencodeToolUse("my_notes_add", { a: 1 }, ["my.notes"])).toEqual({ name: "mcp__my.notes__add", input: { a: 1 } });
 });
 
 test("a conversation is remembered in each harness when an agent changes between them", () => {
