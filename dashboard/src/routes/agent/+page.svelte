@@ -10,12 +10,12 @@
 </script>
 
 <Page title="Agents">
-	{#snippet actions()}<Button href={resolve('/agent/[id]', { id: 'new' })}><HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />New agent</Button>{/snippet}
+	{#snippet actions()}<Button href={resolve('/[id]', { id: 'new' })}><HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />New agent</Button>{/snippet}
 	<Item.Group>
 		{#each live.state!.agents as agent (agent.id)}
 			<Item.Root variant="outline">
 				{#snippet child({ props })}
-					<a href={resolve('/agent/[id]', { id: agent.id })} {...props}>
+					<a href={resolve('/[id]', { id: agent.id })} {...props}>
 						<Item.Content>
 							<Item.Title>{agent.name}</Item.Title>
 							<Item.Description>{[agent.about, agent.model, agent.bot ? (agent.bot.username ? `@${agent.bot.username}` : 'Telegram bot') : 'No Telegram bot'].filter(Boolean).join(' · ')}</Item.Description>

@@ -121,6 +121,11 @@ describe("safety", () => {
 });
 
 describe("agents", () => {
+  test("an agent can't take the address of another page", async () => {
+    const { body } = await call("POST", "agents", { name: "Settings", provider: "anthropic", model: "m", memory: "own", skills: [], mcp: [], files: {} });
+    expect(body.id).toBe("settings-2");
+  });
+
   test("creating one makes its folder, links its skills and keeps the file's comments", async () => {
     addSkill(path.join(base, "skills"), "quotes");
     const { body } = await call("POST", "agents", { name: "Robin Reader", about: "Reads", provider: "anthropic", model: "claude-haiku-5-5", folder: "", memory: "own", skills: ["quotes"], mcp: [], heartbeat: 0, files: { instructions: { text: "# Robin\n", hash: "" } } });

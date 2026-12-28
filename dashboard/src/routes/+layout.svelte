@@ -27,7 +27,7 @@
 	});
 	const names: Record<string, string> = { '/': 'Home', '/activity': 'Activity', '/jobs': 'Jobs', '/agent': 'Agents', '/mcp': 'MCP servers', '/skills': 'Skills', '/settings': 'Settings' };
 	const id = $derived(page.params.id);
-	const parent = $derived(page.route.id === '/agent/[id]' ? { name: 'Agents', url: resolve('/agent') } : page.route.id === '/skills/[id]' ? { name: 'Skills', url: resolve('/skills') } : null);
+	const parent = $derived(page.route.id === '/[id]' ? { name: 'Agents', url: resolve('/agent') } : page.route.id === '/skills/[id]' ? { name: 'Skills', url: resolve('/skills') } : null);
 	const here = $derived(
 		!parent ? (names[page.route.id ?? ''] ?? 'Not found')
 		: id === 'new' ? (parent.name === 'Agents' ? 'New agent' : 'New skill')

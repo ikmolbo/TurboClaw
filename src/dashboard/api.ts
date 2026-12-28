@@ -62,6 +62,9 @@ const isLoginError = (error = "") =>
 
 type McpResult = { tools: string[]; error: string | null; at: number };
 
+/** An agent's page is /agents/<id>, so these can't be ids: they're the dashboard's other pages. */
+const PAGE_NAMES = new Set(["activity", "agent", "api", "jobs", "mcp", "new", "settings", "skills"]);
+
 export class Api {
   private versions: Versions;
   private mcpResults: Record<string, McpResult>;
@@ -413,7 +416,7 @@ export class Api {
     const input = this.checkAgent(config, body);
     const base = slug(input.name) || "agent";
     let id = base;
-    const isTaken = (name: string) => Object.hasOwn(config.agents, name) || (!input.folder && fs.existsSync(path.join(config.workspace.path, name)));
+    const isTaken = (name: string) => PAGE_NAMES.has(name) || Object.hasOwn(config.agents, name) || (!input.folder && fs.existsSync(path.join(config.workspace.path, name)));
     for (let n = 2; isTaken(id); n++) id = `${base}-${n}`;
     const dir = input.folder || path.join(config.workspace.path, id);
     this.checkFolderIsFree(config, dir, id);

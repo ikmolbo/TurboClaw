@@ -72,11 +72,11 @@
 		if (!result) return;
 		done = true;
 		if (agent) reload();
-		else goto(resolve('/agent/[id]', { id: result.id! }));
+		else goto(resolve('/[id]', { id: result.id! }));
 	}
 	async function duplicate() {
 		const result = await change(api<Saved>('POST', url('agents', agent!.id, 'duplicate'), {}), `${agent!.name} copy created`, () => goto(resolve('/agent')));
-		if (result) goto(resolve('/agent/[id]', { id: result.id! }));
+		if (result) goto(resolve('/[id]', { id: result.id! }));
 	}
 	async function remove() {
 		const result = await change(api<Saved>('DELETE', `${url('agents', agent!.id)}${folderToo ? '?folder=1' : ''}`), `${agent!.name} deleted${folderToo ? '' : '. Its folder was kept'}`);
