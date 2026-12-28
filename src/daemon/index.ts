@@ -674,7 +674,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
     const usageLimits = new Map<string, number>();
     const reached = (agentId: string) => {
       const provider = config.agents[agentId]?.provider ?? "";
-      if ((usageLimits.get(provider) ?? 0) > Date.now()) return { who: "", why: `${provider}'s usage limit has been reached` };
+      if ((usageLimits.get(provider) ?? 0) > Date.now()) return { who: `usage:${provider}`, why: `The usage limit of your ${provider} account has been reached` };
       return reachedLimit(history.all(), config, agentId);
     };
     const mayRun = (agentId: string) => !reached(agentId);
@@ -685,11 +685,13 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
       if (!limit) return false;
       held.hold(message);
       logger.warn("Held back until there's room under the limit", { agentId, reason: limit.why });
-      // The provider's own limit passes by itself, and has nothing to be changed here
-      if (limit.who && told.isNew(limit.who, goals.today())) {
+      if (told.isNew(limit.who, goals.today())) {
         // Everyone's limit matters more than whose bot says so
-        const from = limit.who === "all" ? Object.keys(config.agents).find((id) => config.agents[id]!.telegram) : agentId;
-        await tellPerson(config, from, `${limit.why}. ${limit.who === "all" ? "What they start by themselves waits until tomorrow. You can still message any of them" : "What it starts by itself waits until tomorrow. You can still message it"}, and change the limit in the dashboard under Settings.`, queueDir);
+        const isForAll = limit.who !== agentId;
+        const from = isForAll ? Object.keys(config.agents).find((id) => config.agents[id]!.telegram) : agentId;
+        await tellPerson(config, from, limit.who.startsWith("usage:")
+          ? `${limit.why}. What your agents start by themselves waits, and is tried again every half hour until it works.`
+          : `${limit.why}. ${isForAll ? "What they start by themselves waits until tomorrow. You can still message any of them" : "What it starts by itself waits until tomorrow. You can still message it"}, and change the limit in the dashboard under Settings.`, queueDir);
       }
       return true;
     };
