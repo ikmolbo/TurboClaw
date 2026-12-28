@@ -15,7 +15,7 @@ import { createAgent } from "../cli/commands/agents";
 import { hashText, isInside, lstatOrNull, writeFileAtomic } from "../lib/files";
 import { GoalError, type GoalStatus } from "../lib/goals";
 import { StoreError } from "../lib/store";
-import { removeWake } from "../lib/goal-wake";
+import { removeWake, wakeAgents } from "../lib/goal-wake";
 import type { Check, RunSummary } from "../lib/history";
 import { createLogger } from "../lib/logger";
 import { testMcpServer } from "../lib/mcp";
@@ -137,7 +137,7 @@ export class Api {
         ...(typeof body.askFirst === "boolean" && { askFirst: body.askFirst }),
         ...(typeof body.rules === "string" && { rules: body.rules }),
       }));
-      case "POST goal-tasks/*/answer": return this.goalChange(() => this.options.goals.answerTask("person", Number(id), text(body.answer)));
+      case "POST goal-tasks/*/answer": return this.answerTask(Number(id), text(body.answer));
 
       case "POST jobs": return this.saveJob(null, body);
       case "PUT jobs/*": return this.saveJob(id, body);
@@ -276,8 +276,11 @@ export class Api {
     });
 
     const goals = this.goals(new Map(tasks.map((t) => [taskId(t.filename), t.task])));
+    for (const goal of goals.filter((g) => g.stopped !== null)) {
+      problems.push({ id: `goal-stopped:${goal.id}:${hashText(goal.stopped!)}:${goal.done}`, title: `The goal “${goal.title}” was paused`, why: `${goal.stopped}.`, page: "goals", about: String(goal.id), past: true });
+    }
     for (const goal of goals.filter((g) => g.status === "active")) {
-      for (const t of goal.waiting) problems.push({ id: `goal-task:${t.id}:${hashText(t.reason)}`, title: `${nameOf(goal.agent)} is waiting for an answer`, why: `${t.title}: ${t.reason}`.slice(0, 300), page: "goals", about: String(goal.id), past: true });
+      for (const t of goal.waiting) problems.push({ id: `goal-task:${t.id}:${hashText(t.reason)}`, title: `${nameOf(t.agent)} is waiting for an answer`, why: `${t.title}: ${t.reason}`.slice(0, 300), page: "goals", about: String(goal.id), past: true });
     }
 
     const mcp = Object.entries(config.mcp_servers).map(([id, server]): T.Mcp => {
@@ -336,7 +339,8 @@ export class Api {
         return {
           id: g.id, agent: g.agent, title: g.title, outcome: g.outcome, status: g.status, start: g.start, due: g.due, measure: g.measure, target: g.target,
           now: readings[0]?.value ?? null, first: readings.at(-1)?.value ?? null, done: goals.entries(g.id, ["done"], 10_000).length, open: open.length,
-          waiting: open.filter((t) => t.status === "waiting").map((t) => ({ id: t.id, title: t.title, reason: goals.lastSaid(t)?.text ?? "" })),
+          stopped: g.status === "paused" && goals.entries(g.id, ["status"], 1)[0]?.by === "turboclaw" ? goals.entries(g.id, ["decision"], 1)[0]?.text ?? "" : null,
+          waiting: open.filter((t) => t.status === "waiting").map((t) => ({ id: t.id, agent: t.agent, title: t.title, reason: goals.lastSaid(t)?.text ?? "" })),
           reviewEvery: g.review_every, nextReview: goals.nextReview(g), askFirst: g.ask_first === 1, rules: g.rules,
           wake: job?.enabled ? job.schedule : null,
         };
@@ -357,6 +361,17 @@ export class Api {
         log: goals.entries(id).filter((e) => e.text).map((e) => ({ id: e.id, at: e.at, task: e.task_id, by: e.by, kind: e.kind, text: e.text, link: e.link, value: e.value })),
       };
     });
+  }
+
+  /** Save the answer, and let the agent get on with it straight away. */
+  private async answerTask(id: number, answer: string) {
+    const { goals, queueDir } = this.options;
+    const task = this.goalChange(() => {
+      goals.answerTask("person", id, answer);
+      return goals.task(id);
+    });
+    const woken = goals.goal(task.goal_id).status === "active" ? await wakeAgents(goals, task.goal_id, [task.agent], (await this.config()).config, queueDir) : [];
+    return { woken: woken.length > 0 };
   }
 
   private setGoalStatus(id: number, status: string) {

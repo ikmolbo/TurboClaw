@@ -595,11 +595,13 @@ describe("goals", () => {
     goals.measured("sam", id, 10);
     goals.waitTask("sam", task.id, "About what?");
     const s = await state();
-    expect(s.goals[0]).toMatchObject({ title: "Grow", status: "active", now: 10, done: 0, open: 1, waiting: [{ id: task.id, title: "Write", reason: "About what?" }] });
+    expect(s.goals[0]).toMatchObject({ title: "Grow", status: "active", now: 10, done: 0, open: 1, waiting: [{ id: task.id, agent: "sam", title: "Write", reason: "About what?" }] });
     expect(s.problems[0]).toMatchObject({ title: "Sam is waiting for an answer", page: "goals", about: String(id) });
 
     expect((await call("POST", `goal-tasks/${task.id}/answer`, { answer: "" })).status).toBe(400);
-    expect((await call("POST", `goal-tasks/${task.id}/answer`, { answer: "Genealogy" })).status).toBe(200);
+    expect((await call("POST", `goal-tasks/${task.id}/answer`, { answer: "Genealogy" })).body).toEqual({ woken: true });
+    const [queued] = fs.readdirSync(path.join(queueDir, "incoming"));
+    expect(JSON.parse(read(path.join(queueDir, "incoming", queued!)))).toMatchObject({ agentId: "sam", jobId: `goal-${id}` });
     expect((await state()).problems).toEqual([]);
     const { body } = await call("GET", `goals/${id}`);
     expect(body).toMatchObject({ plan: "Write daily", tasks: [{ title: "Write", status: "todo", routine: { isDoneNow: false } }] });
@@ -618,6 +620,15 @@ describe("goals", () => {
     expect((await call("PUT", `goals/${id}/review`, { rules: "Check before spending" })).status).toBe(200);
     expect((await state()).goals[0]).toMatchObject({ rules: "Check before spending", askFirst: true });
     expect((await state()).goals[0].reviewEvery).toBeNull();
+  });
+
+  test("one that TurboClaw paused needs attention", async () => {
+    const { id } = goals.add("sam", { agent: "sam", title: "Grow" });
+    goals.setStatus("person", id, "active");
+    for (let i = 0; i < 3; i++) goals.countTries(id, "sam", Date.now() + 1000);
+    expect((await state()).problems[0]).toMatchObject({ title: "The goal “Grow” was paused", why: expect.stringContaining("recorded nothing"), page: "goals" });
+    await call("PUT", `goals/${id}/status`, { status: "active" });
+    expect((await state()).problems).toEqual([]);
   });
 
   test("a plan can be edited, but not over someone else's change, and finishing stops the job", async () => {

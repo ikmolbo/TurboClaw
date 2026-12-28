@@ -167,6 +167,7 @@ describe("reviews", () => {
     db.run("ALTER TABLE goals DROP COLUMN ask_first");
     db.run("ALTER TABLE goals DROP COLUMN rules");
     db.run("ALTER TABLE tasks DROP COLUMN after_id");
+    for (const table of ["tasks", "goals"]) db.run(`ALTER TABLE ${table} DROP COLUMN strikes`);
     db.run("PRAGMA user_version = 1");
     db.close();
     expect(goals.goal(1)).toMatchObject({ title: "Grow", review_every: 7, ask_first: 0, rules: "" });
@@ -243,6 +244,75 @@ describe("the brief", () => {
   test("says not to start on a draft", () => {
     goals.add("roger", { agent: "roger", title: "Grow" });
     expect(goals.brief("roger")).toContain("G1 Grow: not agreed yet, so don't start on it");
+  });
+});
+
+describe("knowing when to stop", () => {
+  /** A day later, and a session in which this happens. */
+  const session = (day: number, id: number, work: () => void = () => {}) => {
+    on(`2027-01-${String(day).padStart(2, "0")}`);
+    const since = now.getTime();
+    now = new Date(since + 60_000);
+    work();
+    goals.countTries(id, "roger", since);
+  };
+
+  test("a task that gets nowhere three times waits for the person, whose answer starts it afresh", () => {
+    const { id } = make();
+    const task = goals.addTask("roger", id, { title: "Log in", due: "2027-01-05" });
+    const other = goals.addTask("roger", id, { title: "Undated" });
+    for (const day of [5, 6]) session(day, id, () => { goals.startTask("roger", task.id); goals.note("roger", id, "Tried again"); });
+    expect(goals.task(task.id).status).toBe("doing");
+    session(7, id, () => goals.note("roger", id, "The password is wrong"));
+    expect(goals.task(task.id).status).toBe("waiting");
+    expect(goals.lastSaid(task)).toMatchObject({ by: "turboclaw", text: expect.stringContaining("The password is wrong") });
+    expect(goals.task(other.id)).toMatchObject({ status: "todo", strikes: 0 }); // It was never its turn
+    expect(goals.goal(id).status).toBe("active");
+    goals.answerTask("person", task.id, "It's changed");
+    expect(goals.task(task.id)).toMatchObject({ status: "todo", strikes: 0 });
+  });
+
+  test("a big task gets longer, if it says how it's going", () => {
+    const { id } = make();
+    const task = goals.addTask("roger", id, { title: "Write a book" });
+    goals.startTask("roger", task.id);
+    for (let day = 5; day < 10; day++) session(day, id, () => goals.note("roger", id, `T${task.id}: chapter ${day}`));
+    expect(goals.task(task.id).status).toBe("doing");
+    session(10, id, () => goals.note("roger", id, `T${task.id}: chapter 10`));
+    expect(goals.task(task.id).status).toBe("waiting");
+  });
+
+  test("regular work counts too, and finishing it starts the count again", () => {
+    const { id } = make();
+    const task = goals.addTask("roger", id, { title: "Post", every: "day" });
+    for (const day of [5, 6]) session(day, id, () => goals.note("roger", id, "Hm"));
+    session(7, id, () => goals.finishTask("roger", task.id, "Posted"));
+    expect(goals.task(task.id).strikes).toBe(0);
+    for (const day of [8, 9, 10]) session(day, id, () => goals.note("roger", id, "Hm"));
+    expect(goals.task(task.id).status).toBe("waiting");
+  });
+
+  test("what there wasn't time for isn't a failure", () => {
+    const { id } = make();
+    const late = goals.addTask("roger", id, { title: "Later", due: "2027-01-04" });
+    for (const day of [5, 6, 7, 8]) session(day, id, () => goals.finishTask("roger", goals.addTask("roger", id, { title: "Urgent" }).id, "Done"));
+    expect(goals.task(late.id)).toMatchObject({ status: "todo", strikes: 0 });
+  });
+
+  test("a goal whose lead records nothing, or that's never closed, is paused", () => {
+    const { id } = make();
+    for (const day of [5, 6]) session(day, id);
+    session(7, id, () => goals.note("roger", id, "Something"));
+    for (const day of [8, 9]) session(day, id);
+    expect(goals.goal(id).status).toBe("active");
+    session(10, id);
+    expect(goals.goal(id).status).toBe("paused");
+    expect(goals.entries(id, ["status"])[0]!.by).toBe("turboclaw");
+
+    const over = make({ due: "2027-01-12" }).id;
+    for (const day of [13, 14, 15]) session(day, over, () => goals.note("roger", over, "It went well"));
+    expect(goals.goal(over).status).toBe("paused");
+    expect(goals.entries(over, ["decision"])[0]!.text).toContain("never closed");
   });
 });
 

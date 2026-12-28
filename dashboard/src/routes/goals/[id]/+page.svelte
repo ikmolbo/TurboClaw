@@ -38,7 +38,7 @@
 	};
 	const setStatus = (status: string, message: string) => save(api('PUT', url('goals', id, 'status'), { status }), message);
 	async function answer(task: number) {
-		if (await save(api('POST', url('goal-tasks', String(task), 'answer'), { answer: answers[task] }), 'Answer saved')) delete answers[task];
+		if (await save(api('POST', url('goal-tasks', String(task), 'answer'), { answer: answers[task] }), goal!.status === 'active' ? `Answer saved. ${agentName(goal!.waiting.find((t) => t.id === task)?.agent ?? goal!.agent)} will carry on now` : 'Answer saved')) delete answers[task];
 	}
 	async function savePlan() {
 		if (await save(api('PUT', url('goals', id, 'plan'), { plan: editing.plan, why: editing.why, before: detail!.plan }), 'Plan saved')) editing.open = false;
@@ -93,9 +93,10 @@
 			{#if goal.status !== 'done' && goal.status !== 'dropped'}<Button variant="destructive" onclick={() => (ending = true)}>Drop</Button>{/if}
 		{/snippet}
 
+		{#if goal.stopped}<p class="text-destructive text-sm">TurboClaw paused this. {goal.stopped}.</p>{/if}
 		{#each goal.waiting as t (t.id)}
 			<Card.Root>
-				<Card.Header><Card.Title>{t.title}</Card.Title><Card.Description class="wrap-anywhere">{t.reason}</Card.Description></Card.Header>
+				<Card.Header><Card.Title>{t.title}</Card.Title><Card.Description class="wrap-anywhere">{t.agent === goal.agent ? '' : `${agentName(t.agent)}: `}{t.reason}</Card.Description></Card.Header>
 				<Card.Content class="flex flex-wrap gap-2">
 					<Input class="min-w-48 flex-1" aria-label="Your answer" placeholder="Your answer" bind:value={answers[t.id]} />
 					<Button disabled={!answers[t.id]?.trim()} onclick={() => answer(t.id)}>Answer</Button>

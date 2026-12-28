@@ -43,8 +43,15 @@ const SCHEMA = `
 `;
 
 /** What each version of the database added, in order. Never change one: add another. */
-const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEFAULT 7; ALTER TABLE goals ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0", "ALTER TABLE goals ADD COLUMN rules TEXT NOT NULL DEFAULT ''", "ALTER TABLE tasks ADD COLUMN after_id INTEGER REFERENCES tasks(id)"];
+const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEFAULT 7; ALTER TABLE goals ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0", "ALTER TABLE goals ADD COLUMN rules TEXT NOT NULL DEFAULT ''", "ALTER TABLE tasks ADD COLUMN after_id INTEGER REFERENCES tasks(id)",
+  "ALTER TABLE tasks ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0; ALTER TABLE goals ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0"];
 export const DEFAULT_REVIEW = 7;
+/**
+ * When to stop waking an agent for something it isn't getting done. A session
+ * that says nothing about a task counts double, so that's three of those, or six
+ * that at least noted how it's going: big tasks can take a few sessions.
+ */
+const MAX_STRIKES = 6;
 
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const daysBetween = (from: string, to: string) => Math.round((asDate(to).getTime() - asDate(from).getTime()) / 86_400_000);
@@ -239,7 +246,7 @@ export class Goals extends Store {
     const goal = this.goal(id);
     if (goal.status === status) return goal;
     return this.change((db) => {
-      db.query("UPDATE goals SET status = ? WHERE id = ?").run(status, id);
+      db.query("UPDATE goals SET status = ?, strikes = 0 WHERE id = ?").run(status, id);
       // An agreed plan starts when it's agreed, not when it was first written down
       if (goal.status === "draft" && status === "active" && goal.start < this.today()) db.query("UPDATE goals SET start = ? WHERE id = ?").run(this.today(), id);
       this.log(db, { goal: id, by, kind: "status", text: status });
@@ -339,7 +346,7 @@ export class Goals extends Store {
       if (!task.every && task.status === "done") throw new GoalError(`T${id} is already done.`);
       this.checkIsIts(by, task);
       if (task.every && this.routine(task).isDoneNow) throw new GoalError(`T${id} is already done for ${task.every === "week" ? "this week" : "today"}. To add to it, use: turboclaw goal log G${task.goal_id}`);
-      db.query("UPDATE tasks SET status = ? WHERE id = ?").run(task.every ? "todo" : "done", id);
+      db.query("UPDATE tasks SET status = ?, strikes = 0 WHERE id = ?").run(task.every ? "todo" : "done", id);
       this.log(db, { goal: task.goal_id, task: id, by, kind: "done", text: result, link });
       return this.task(id);
     });
@@ -360,7 +367,7 @@ export class Goals extends Store {
     this.change((db) => {
       const task = this.task(id);
       if (task.status !== "waiting") throw new GoalError(`T${id} isn't waiting for anything.`);
-      db.query("UPDATE tasks SET status = 'todo' WHERE id = ?").run(id);
+      db.query("UPDATE tasks SET status = 'todo', strikes = 0 WHERE id = ?").run(id);
       this.log(db, { goal: task.goal_id, task: id, by, kind: "answer", text: answer });
     });
   }
@@ -526,6 +533,44 @@ export class Goals extends Store {
     list("Latest decisions", this.entries(goal.id, ["decision", "plan"], 5).filter((e) => e.text).map(entry));
     list("Latest notes", this.entries(goal.id, ["note", "auto"], 20).filter((e) => e.text).slice(0, 5).map(entry));
     return lines.join("\n");
+  }
+
+  // ── Knowing when to stop ──────────────────────────────────────────────────
+
+  /**
+   * After a session for a goal: count what it was meant to get done and didn't.
+   * What has been tried too often waits for the person, and a goal whose lead
+   * keeps getting nowhere is paused, rather than using up tokens for ever.
+   */
+  countTries(goalId: number, agent: string, since: number): void {
+    const goal = this.goal(goalId);
+    if (goal.status !== "active") return;
+    const said = this.all<LogEntry>("SELECT * FROM log WHERE goal_id = ? AND by = ? AND at >= ? AND kind != 'auto'", goalId, agent, since);
+    const finishedSomething = said.some((e) => e.kind === "done");
+    const isNew = (t: GoalTask) => this.all("SELECT 1 FROM log WHERE task_id = ? AND at < ? LIMIT 1", t.id, since).length === 0;
+    const today = this.today();
+
+    this.change((db) => {
+      for (const task of this.ready(goal, agent)) {
+        // One it hadn't got to yet isn't a failure, if it got something else done
+        const wasMeant = task.status === "doing" || (!finishedSomething && (task.every !== null || (task.due !== null && task.due <= today)));
+        if (!wasMeant || isNew(task)) continue;
+        const spoke = said.some((e) => (e.task_id === task.id && e.kind !== "started") || new RegExp(`\\bT${task.id}\\b`).test(e.text));
+        const strikes = task.strikes + (spoke ? 1 : 2);
+        db.query("UPDATE tasks SET strikes = ? WHERE id = ?").run(strikes, task.id);
+        if (strikes < MAX_STRIKES) continue;
+        const last = this.lastSaid(task) ?? this.entries(goalId, ["auto", "note"], 1)[0];
+        db.query("UPDATE tasks SET status = 'waiting' WHERE id = ?").run(task.id);
+        this.log(db, { goal: goalId, task: task.id, by: "turboclaw", kind: "waiting", text: `${agent} has been woken for this several times and hasn't finished it, so it's stopped trying. Say what to do differently, or drop it.${last ? ` The last thing noted was: ${oneLine(last.text, 300)}` : ""}` });
+      }
+
+      if (agent !== goal.agent) return;
+      const isOver = goal.due !== null && today > goal.due;
+      const strikes = said.length && !isOver ? 0 : goal.strikes + 1;
+      db.query("UPDATE goals SET strikes = ? WHERE id = ?").run(strikes, goalId);
+      if (strikes < 3) return;
+      this.setStatus("turboclaw", goalId, "paused", isOver ? "It ended, but was never closed. Finish it, or give it a later end date and start it again" : `${agent} was woken for it three times and recorded nothing. See Activity for what happened, then start it again`);
+    });
   }
 
   // ── Keeping it safe ───────────────────────────────────────────────────────

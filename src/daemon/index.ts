@@ -273,6 +273,8 @@ export async function handleMessage(
     if (goalId === null || !options?.goals) return;
     try {
       noteSession(options.goals, goalId, agentId, startedAt, result);
+      // Stopped by a person isn't the agent's failure
+      if (result.error !== "it was stopped") options.goals.countTries(goalId, agentId, startedAt);
     } catch (error) {
       logger.error("Could not record how work on the goal went", error);
     }

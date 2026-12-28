@@ -27,6 +27,8 @@ export interface Goal {
   ask_first: number;
   /** What it may and may not do for this goal, in the person's words. Empty for nothing special. */
   rules: string;
+  /** Goes up each time the lead's session comes to nothing, until the goal is paused. */
+  strikes: number;
 }
 
 export interface GoalTask {
@@ -41,6 +43,8 @@ export interface GoalTask {
   every: string | null;
   /** The task that has to be done before this one can start. */
   after_id: number | null;
+  /** Goes up each time a session leaves it unfinished, until it's given up on. */
+  strikes: number;
 }
 
 export interface LogEntry {

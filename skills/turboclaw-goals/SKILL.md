@@ -83,5 +83,6 @@ If you're given a task in someone else's goal, do it, record it with a link, and
 - If someone describes something that will take more than a few sessions, suggest a goal, even if they don't use the word. If they agree, start the interview.
 - A plan says how you'll get there and what a normal day looks like. Tasks are pieces you can finish in one session.
 - Only line up a week or so of tasks. You'll know more by then.
+- If a task takes more than one session, note how far you got before you stop: `turboclaw goal log G1 "T3: …"`. If you can't get it done, say why with `turboclaw task wait` instead of leaving it. After a few sessions with nothing to show, TurboClaw stops waking you for it and asks your person.
 - Record each thing as you finish it, with a link. The next session knows only what you record.
 - Asked how it's going? `turboclaw goal show G1` has everything, and `turboclaw goal results G1` lists what's finished.

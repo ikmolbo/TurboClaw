@@ -262,7 +262,14 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
       return 0;
     }
     case "wait": goals.waitTask(by, idOf(first, "T"), text); console.log("Recorded. Tell your person what you need."); return 0;
-    case "answer": goals.answerTask(by, idOf(first, "T"), text); console.log("Recorded, and ready to carry on."); return 0;
+    case "answer": {
+      const id = idOf(first, "T");
+      goals.answerTask(by, id, text);
+      const task = goals.task(id);
+      const woken = task.agent !== by && goals.goal(task.goal_id).status === "active" ? await wakeAgents(goals, task.goal_id, [task.agent], config, queueDir) : [];
+      console.log(woken.length ? `Recorded. Woke ${task.agent} to carry on.` : "Recorded, and ready to carry on.");
+      return 0;
+    }
     case "edit": say(goals.editTask(idOf(first, "T"), { title: flag("title"), details: flag("details"), due: flag("due"), agent }), "changed"); return 0;
     case "drop": goals.dropTask(by, idOf(first, "T"), text); console.log("Dropped."); return 0;
     case undefined:

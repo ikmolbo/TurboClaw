@@ -200,8 +200,10 @@ export interface Goal {
   first: number | null;
   done: number;
   open: number;
+  /** Why TurboClaw paused it, if it did. */
+  stopped: string | null;
   /** Tasks that need an answer, with why. */
-  waiting: { id: number; title: string; reason: string }[];
+  waiting: { id: number; agent: string; title: string; reason: string }[];
   /** Days between reviews, or null for none, and the day the next is due. */
   reviewEvery: number | null;
   nextReview: string | null;
