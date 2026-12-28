@@ -6,6 +6,7 @@
 import { stripVTControlCharacters } from "util";
 import type { StreamingCallbacks, StreamingHandle } from "./executor";
 import type { Usage } from "../lib/history";
+import { estimateCost } from "../lib/limits";
 import { createLogger } from "../lib/logger";
 
 const logger = createLogger("harness");
@@ -13,6 +14,7 @@ const logger = createLogger("harness");
 /** How long it may take to answer anything but the request itself. */
 const SETUP_TIMEOUT_MS = 90_000;
 const STOP_WAIT_MS = 3000;
+const COST_CHECK_MS = Number(process.env.TURBOCLAW_COST_CHECK_MS) || 10_000;
 
 export class RpcError extends Error {
   constructor(message: string, readonly data?: any) {
@@ -69,7 +71,7 @@ export class Messages {
 }
 
 export function runConversation(
-  command: { name: string; args: string[]; cwd: string; env: Record<string, string | undefined> },
+  command: { name: string; args: string[]; cwd: string; env: Record<string, string | undefined>; maxCost?: { dollars: number; message: string } },
   callbacks: StreamingCallbacks,
   messages: Messages,
   start: (rpc: Rpc) => Conversation
@@ -159,16 +161,25 @@ export function runConversation(
     if (!(await hasLeft())) signal("SIGKILL");
   };
 
+  // Neither of them can be given a limit, so this keeps an eye on it
+  let isOverBudget = false;
+  const watch = command.maxCost && setInterval(() => {
+    if (finished || cancelled || estimateCost(conversation.usage()) < command.maxCost!.dollars) return;
+    isOverBudget = true;
+    stopEarly();
+  }, COST_CHECK_MS);
+
   const finish = async (error?: Error) => {
     if (finished) return;
     finished = true;
+    clearInterval(watch);
     await stop();
     const success = !error && !cancelled;
     if (error && !cancelled) logger.error(`${command.name} failed`, { error: error.message, stderr: stripVTControlCharacters(stderr).slice(-1000) });
     const result = {
       success,
-      output: messages.last(),
-      error: success ? undefined : cancelled ? `${command.name} was stopped before it finished` : error!.message,
+      output: [messages.last(), isOverBudget && command.maxCost!.message].filter(Boolean).join("\n\n"),
+      error: success ? undefined : isOverBudget ? "It reached the limit for one session" : cancelled ? `${command.name} was stopped before it finished` : error!.message,
       exitCode: success ? 0 : proc.exitCode || 1,
       usage: conversation.usage(),
     };
@@ -206,12 +217,11 @@ export function runConversation(
 
   conversation.run().then(() => finish(), (error) => finish(error instanceof Error ? error : new Error(String(error))));
 
-  return {
-    cancel: () => {
-      if (cancelled || finished) return;
-      cancelled = true;
-      if (conversation.interrupt()) setTimeout(() => void finish(), STOP_WAIT_MS).unref();
-      else void finish();
-    },
+  const stopEarly = () => {
+    if (cancelled || finished) return;
+    cancelled = true;
+    if (conversation.interrupt()) setTimeout(() => void finish(), STOP_WAIT_MS).unref();
+    else void finish();
   };
+  return { cancel: stopEarly };
 }

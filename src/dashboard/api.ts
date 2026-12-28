@@ -14,6 +14,7 @@ import { createBot } from "../channels/telegram";
 import { createAgent } from "../cli/commands/agents";
 import { hashText, isInside, lstatOrNull, writeFileAtomic } from "../lib/files";
 import { GoalError, type GoalStatus } from "../lib/goals";
+import { DEFAULT_LIMITS, limitsOf, reachedLimit, usedToday } from "../lib/limits";
 import { StoreError } from "../lib/store";
 import { removeWake, returnResult, wakeAgents } from "../lib/goal-wake";
 import type { Check, RunSummary } from "../lib/history";
@@ -67,7 +68,7 @@ const isLoginError = (error = "") =>
 type McpResult = { tools: string[]; error: string | null; at: number };
 
 /** An agent's page is /agents/<id>, so these can't be ids: they're the dashboard's other pages. */
-const PAGE_NAMES = new Set(["activity", "agent", "api", "goals", "jobs", "mcp", "memory", "new", "settings", "skills"]);
+const PAGE_NAMES = new Set(["activity", "agent", "api", "goals", "jobs", "mcp", "memory", "new", "schedules", "settings", "skills", "tasks"]);
 
 export class Api {
   private versions: Versions;
@@ -242,7 +243,7 @@ export class Api {
     const nameOf = (id: string) => config.agents[id]?.name ?? id;
 
     const { tasks, broken } = await this.tasks();
-    for (const file of broken) problems.push({ id: `task:${file}`, title: `The job file ${path.basename(file)} can’t be read`, why: "It won’t run until the file is fixed or deleted.", page: "jobs", past: false });
+    for (const file of broken) problems.push({ id: `task:${file}`, title: `The schedule file ${path.basename(file)} can’t be read`, why: "It won’t run until the file is fixed or deleted.", page: "jobs", past: false });
     const jobs = tasks.map(({ filename, task }): T.Job => {
       const id = taskId(filename);
       const run = lastJobRun.get(id);
@@ -278,8 +279,12 @@ export class Api {
     });
 
     const goals = this.goals(new Map(tasks.map((t) => [taskId(t.filename), t.task])));
+    const used = usedToday(entries, config.timezone);
+    const limits = new Map(Object.keys(config.agents).map((id) => reachedLimit(entries, config, id)).flatMap((r) => (r ? [[r.who, r.why] as const] : [])));
+    for (const [who, why] of limits) problems.push({ id: `limit:${who}`, title: who === "all" ? "Your agents have reached today’s limit" : `${nameOf(who)} has reached today’s limit`, why: `${why}. Work they start by themselves waits until tomorrow, or until you raise it.`, page: "settings", past: false });
+
     const singles = this.singles();
-    for (const t of singles.filter((t) => t.status === "waiting")) problems.push({ id: `goal-task:${t.id}:${hashText(t.said)}`, title: `${nameOf(t.agent)} is waiting for an answer`, why: `${t.title}: ${t.said}`.slice(0, 300), page: "goals", past: true });
+    for (const t of singles.filter((t) => t.status === "waiting")) problems.push({ id: `goal-task:${t.id}:${hashText(t.said)}`, title: `${nameOf(t.agent)} is waiting for an answer`, why: `${t.title}: ${t.said}`.slice(0, 300), page: "tasks", past: true });
     for (const goal of goals.filter((g) => g.stopped !== null)) {
       problems.push({ id: `goal-stopped:${goal.id}:${hashText(goal.stopped!)}:${goal.done}`, title: `The goal “${goal.title}” was paused`, why: `${goal.stopped}.`, page: "goals", about: String(goal.id), past: true });
     }
@@ -316,10 +321,12 @@ export class Api {
         { path: "", kind: "builtIn" as const, missing: false },
       ],
       mcp, jobs, goals, tasks: singles,
+      used: { total: used.cost, agents: Object.fromEntries([...used.agents].map(([id, u]) => [id, u.cost])) },
       recent: entries.filter((e): e is RunSummary => e.kind === "run").slice(0, 8),
       activity: entries[0]?.id ?? "",
       problems: problems.filter((p) => !p.past || !this.seen.includes(p.id)),
       settings: {
+        limits: limitsOf(config),
         defaultModel: config.default_model ?? "claude-sonnet-5-6",
         historyDays: config.history_days,
         voice: { enabled: config.transcription?.enabled ?? false, provider: config.transcription?.provider ?? "", model: config.transcription?.model ?? "" },
@@ -1084,7 +1091,7 @@ export class Api {
 
   private async task(id: string): Promise<TaskFile> {
     const found = (await this.tasks()).tasks.find((t) => taskId(t.filename) === id);
-    if (!found) throw notFound("That job");
+    if (!found) throw notFound("That schedule");
     return found;
   }
 
@@ -1093,7 +1100,7 @@ export class Api {
     const old = id === null ? null : await this.task(id);
     const type = text(body.type) as Task["action"]["type"];
     const name = text(body.name).trim();
-    if (!name) throw new UserError("Give the job a name.");
+    if (!name) throw new UserError("Give the schedule a name.");
     if (type !== "command" && !Object.hasOwn(config.agents, text(body.agent))) throw new UserError("Choose an agent.");
     const schedule = text(body.cron).trim();
     try {
@@ -1121,7 +1128,7 @@ export class Api {
       file = path.join(this.options.tasksDir, `${base}.yaml`);
       for (let n = 2; fs.existsSync(file); n++) file = path.join(this.options.tasksDir, `${base}-${n}.yaml`);
     }
-    const { undo } = await this.versions.change(old ? `Changed the job ${name}` : `Created the job ${name}`, { edits: [file] }, async () => {
+    const { undo } = await this.versions.change(old ? `Changed the schedule ${name}` : `Created the schedule ${name}`, { edits: [file] }, async () => {
       fs.mkdirSync(this.options.tasksDir, { recursive: true });
       await saveTask(file, valid.data);
     });
@@ -1130,13 +1137,13 @@ export class Api {
 
   private async enableJob(id: string, enabled: boolean): Promise<T.Saved> {
     const { filename, task } = await this.task(id);
-    const { undo } = await this.versions.change(`${enabled ? "Turned on" : "Paused"} the job ${task.name}`, { edits: [filename] }, () => saveTask(filename, { ...task, enabled }));
+    const { undo } = await this.versions.change(`${enabled ? "Turned on" : "Paused"} the schedule ${task.name}`, { edits: [filename] }, () => saveTask(filename, { ...task, enabled }));
     return { undo };
   }
 
   private async deleteJob(id: string): Promise<T.Saved> {
     const { filename, task } = await this.task(id);
-    const { undo } = await this.versions.change(`Deleted the job ${task.name}`, { removes: [filename] }, () => {});
+    const { undo } = await this.versions.change(`Deleted the schedule ${task.name}`, { removes: [filename] }, () => {});
     return { undo };
   }
 
@@ -1171,7 +1178,12 @@ export class Api {
     const config = await this.currentConfig();
     const users = (Array.isArray(input.users) ? input.users : []).filter((n) => Number.isSafeInteger(n));
     if (!users.length && Object.values(config.agents).some((a) => a.telegram)) throw new UserError("Keep at least one Telegram user. With none, anyone could message your bots.");
-    const { voice } = input;
+    const { voice, limits } = input;
+    const isWhole = (key: string) => key === "agent_daily_sessions" || key === "goal_daily_wakes";
+    for (const key of Object.keys(DEFAULT_LIMITS)) {
+      const value = limits?.[key as keyof T.Limits];
+      if (limits && !(typeof value === "number" && Number.isFinite(value) && value > 0 && (!isWhole(key) || Number.isInteger(value)))) throw new UserError("Each limit has to be a number above zero.");
+    }
     if (voice.enabled) {
       if (!Object.hasOwn(config.providers, voice.provider)) throw new UserError("Choose who turns voice messages into text.");
       if (!voice.model.trim()) throw new UserError("Enter the model for voice messages.");
@@ -1180,6 +1192,11 @@ export class Api {
       setValue(doc, ["default_model"], input.defaultModel);
       setValue(doc, ["timezone"], input.timezone);
       setValue(doc, ["history_days"], input.historyDays);
+      // Only what differs from the default, so that a better default can still reach everyone else
+      for (const [key, standard] of Object.entries(DEFAULT_LIMITS)) {
+        const value = limits?.[key as keyof T.Limits];
+        if (value !== undefined && value !== limitsOf(config)[key as keyof T.Limits]) setValue(doc, ["limits", key], value === standard ? undefined : value);
+      }
       if (JSON.stringify(users) !== JSON.stringify(config.allowed_users ?? [])) setValue(doc, ["allowed_users"], users.length ? users : undefined);
       if (voice.enabled || config.transcription) {
         setValue(doc, ["transcription", "enabled"], voice.enabled);

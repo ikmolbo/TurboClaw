@@ -25,8 +25,10 @@ import {
 import { executePrompt, executePromptStreaming, type McpStatuses, type StreamingHandle } from "../agents/executor";
 import { TelegramStreamer } from "../channels/telegram";
 import { Bots } from "../channels/bots";
+import { writeFileAtomic } from "../lib/files";
 import { Goals, goalOfJob, goalsFile, noteSession } from "../lib/goals";
 import { describeStep, History, type Run } from "../lib/history";
+import { HeldMessages, Told, USAGE_LIMIT_WAIT_MS, isFromPerson, isUsageLimit, limitsOf, reachedLimit } from "../lib/limits";
 import { Memories, memoryFile } from "../lib/memory";
 import { importMemoryFiles } from "../lib/memory-import";
 import { ensureTidyJob } from "../lib/memory-tidy";
@@ -35,7 +37,7 @@ import { tellPerson } from "../lib/person";
 import { stopCommands } from "../lib/processes";
 import { addBuiltInSkills } from "../lib/skills";
 import { getOrCreateSessionId, readSessionId, writeSessionId } from "../lib/sessions";
-import { processTasksNonBlocking } from "../scheduler/index";
+import { catchUp, processTasksNonBlocking } from "../scheduler/index";
 import path from "path";
 import os from "os";
 import fs from "fs";
@@ -217,6 +219,8 @@ export async function handleMessage(
     history?: History;
     goals?: Goals;
     memories?: Memories;
+    /** The provider's own limit was reached, so this has to be done later. */
+    onUsageLimit?: (message: IncomingMessage) => void;
     onMcpStatus?: (agentId: string, servers: McpStatuses) => void;
   }
 ): Promise<void> {
@@ -266,7 +270,7 @@ export async function handleMessage(
     isNewSession = result.isNew;
   }
 
-  const execOptions = { agentId, config, reset: shouldReset, sessionId, isNewSession, goals: options?.goals, memories: options?.memories };
+  const execOptions = { agentId, config, reset: shouldReset, sessionId, isNewSession, goals: options?.goals, memories: options?.memories, goalId: goalOfJob(message.jobId) ?? undefined };
 
   // A session that was for a goal always leaves something for the next one to go by
   const startedAt = Date.now();
@@ -299,16 +303,35 @@ export async function handleMessage(
     request: message.message,
   });
 
+  // Nobody is waiting for these, so nobody would notice one that never ends
+  const minutes = limitsOf(config).session_minutes;
+  let isTooLong = false;
+  const stopIfTooLong = (handle: StreamingHandle) => {
+    if (isFromPerson(message)) return () => {};
+    const timer = setTimeout(() => {
+      isTooLong = true;
+      logger.warn("Stopping a session that has gone on too long", { agentId, minutes });
+      handle.cancel();
+    }, minutes * 60_000);
+    return () => clearTimeout(timer);
+  };
+  const tooLong = `It was stopped after ${minutes} minutes, the most a session may take when nobody is waiting for it`;
+  let isDone = () => {};
+
   // Heartbeat messages use non-streaming execution (no tool-call UI needed)
   if (message.sender === "heartbeat") {
     const result = await executePrompt(workingDirectory, message.message, {
       ...execOptions,
-      onStart: (handle) => options?.activeExecutions?.set(agentId, { handle, sessionId }),
+      onStart: (handle) => {
+        options?.activeExecutions?.set(agentId, { handle, sessionId });
+        isDone = stopIfTooLong(handle);
+      },
     });
+    isDone();
     options?.activeExecutions?.delete(agentId);
     const output = result.output || "";
     if (options?.interruptedAgents?.delete(agentId)) {
-      run?.end({ status: "stopped", reply: output });
+      run?.end({ status: "stopped", reply: output, usage: result.usage, cost: result.cost });
       logger.info("Heartbeat interrupted", { agentId });
       return;
     }
@@ -324,7 +347,7 @@ export async function handleMessage(
     } else {
       logger.info("Heartbeat response (no telegram channel)", { agentId, output: output.substring(0, 100) });
     }
-    run?.end({ status: result.success && !undelivered ? "ok" : "failed", reply: output, error: result.error || undelivered });
+    run?.end({ status: result.success && !undelivered ? "ok" : "failed", reply: output, error: (isTooLong && tooLong) || result.error || undelivered, usage: result.usage, cost: result.cost });
     return;
   }
 
@@ -353,14 +376,18 @@ export async function handleMessage(
           }
         },
         onComplete: async (result) => {
+          isDone();
+          if (isTooLong) result = { ...result, success: false, error: tooLong };
           options?.activeExecutions?.delete(agentId);
 
           // If this agent was interrupted, clean up and send "Interrupted." instead
           const wasInterrupted = options?.interruptedAgents?.has(agentId);
-          noteGoal(wasInterrupted ? { ...result, success: false, error: "it was stopped" } : result);
+          if (result.success || isFromPerson(message) || !isUsageLimit(`${result.error} ${result.output}`)) {
+            noteGoal(wasInterrupted ? { ...result, success: false, error: "it was stopped" } : result);
+          }
           if (wasInterrupted) {
             options!.interruptedAgents!.delete(agentId);
-            run?.end({ status: "stopped", reply: result.output, usage: result.usage });
+            run?.end({ status: "stopped", reply: result.output, usage: result.usage, cost: result.cost });
             logger.info("Execution interrupted", { agentId });
             if (streamer) {
               await deliver(streamer, "");
@@ -371,6 +398,14 @@ export async function handleMessage(
                 logger.warn("Failed to send interrupt notification", { err });
               }
             }
+            resolve();
+            return;
+          }
+
+          if (!result.success && !isFromPerson(message) && isUsageLimit(`${result.error} ${result.output}`)) {
+            run?.end({ status: "failed", reply: result.output, error: result.output || result.error, usage: result.usage, cost: result.cost });
+            await deliver(streamer, "");
+            options?.onUsageLimit?.(message);
             resolve();
             return;
           }
@@ -386,10 +421,12 @@ export async function handleMessage(
             // Claude often explains a failure in its output and leaves stderr empty
             error: result.success ? undelivered : (result.error !== "Claude execution failed" && result.error) || result.output || result.error,
             usage: result.usage,
+            cost: result.cost,
           });
           resolve();
         },
         onError: async (error: Error) => {
+          isDone();
           options?.activeExecutions?.delete(agentId);
           run?.end({ status: "failed", error: error.message });
           noteGoal({ success: false, error: error.message });
@@ -401,6 +438,7 @@ export async function handleMessage(
       execOptions
     );
 
+    isDone = stopIfTooLong(handle);
     // Store the handle so the daemon loop can interrupt this execution
     if (agentId) {
       options?.activeExecutions?.set(agentId, { handle, sessionId });
@@ -612,12 +650,57 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
     const POLL_INTERVAL_MS = 1000; // 1 second
     const lastHeartbeat = new Map<string, number>();
 
+    /** When schedules were last looked at, kept in a file so that it's known after a restart. */
+    const tickFile = path.join(baseDir, "state", "last-tick");
+    const readTick = () => {
+      try {
+        return Number(fs.readFileSync(tickFile, "utf-8")) || 0;
+      } catch {
+        return 0;
+      }
+    };
+    const writeTick = (at: number) => {
+      try {
+        writeFileAtomic(tickFile, String(at));
+      } catch (error) {
+        logger.warn("Could not note the time", error);
+      }
+    };
+
+    // Work that nobody asked for just now waits while a limit is reached
+    const held = new HeldMessages(queueDir);
+    const told = new Told(path.join(baseDir, "state", "limits-told.json"));
+    /** Until when each provider's own limit is taken to last. */
+    const usageLimits = new Map<string, number>();
+    const reached = (agentId: string) => {
+      const provider = config.agents[agentId]?.provider ?? "";
+      if ((usageLimits.get(provider) ?? 0) > Date.now()) return { who: "", why: `${provider}'s usage limit has been reached` };
+      return reachedLimit(history.all(), config, agentId);
+    };
+    const mayRun = (agentId: string) => !reached(agentId);
+    const holdBack = async (message: IncomingMessage): Promise<boolean> => {
+      const agentId = message.agentId ?? "";
+      if (isFromPerson(message) || !config.agents[agentId]) return false;
+      const limit = reached(agentId);
+      if (!limit) return false;
+      held.hold(message);
+      logger.warn("Held back until there's room under the limit", { agentId, reason: limit.why });
+      // The provider's own limit passes by itself, and has nothing to be changed here
+      if (limit.who && told.isNew(limit.who, goals.today())) {
+        // Everyone's limit matters more than whose bot says so
+        const from = limit.who === "all" ? Object.keys(config.agents).find((id) => config.agents[id]!.telegram) : agentId;
+        await tellPerson(config, from, `${limit.why}. ${limit.who === "all" ? "What they start by themselves waits until tomorrow. You can still message any of them" : "What it starts by itself waits until tomorrow. You can still message it"}, and change the limit in the dashboard under Settings.`, queueDir);
+      }
+      return true;
+    };
+
     while (running) {
       // Reload config periodically (picks up model, heartbeat, env changes without restart)
       const reloadNow = Date.now();
       if (reloadNow - lastConfigReload >= CONFIG_RELOAD_INTERVAL_MS) {
         lastConfigReload = reloadNow;
         try {
+          held.release(mayRun);
           memories.expire();
           for (const store of [goals, memories]) store.backUp();
           // Not while stopped, or while the agent may still be on it
@@ -636,6 +719,8 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
       }
       // Nothing starts while stopped. Messages wait in the queue, or at Telegram.
       if (paused) {
+        // What would have run meanwhile was stopped on purpose
+        if (Date.now() - lastSchedulerRun >= SCHEDULER_INTERVAL_MS) writeTick((lastSchedulerRun = Date.now()));
         await Bun.sleep(POLL_INTERVAL_MS);
         continue;
       }
@@ -646,12 +731,18 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
         if (queued) {
           await deleteMessage(queued.id, "incoming", queueDir);
           const agentId = queued.message.agentId ?? "";
+          if (await holdBack(queued.message)) continue;
           busyAgents.add(agentId);
           const bot = bots.get(agentId);
           handleMessage(queued.message, config, {
             queueDir, resetDir, bot,
             activeExecutions, interruptedAgents, history, goals, memories,
             onMcpStatus: (id, servers) => dashboard?.recordMcp(id, servers),
+            onUsageLimit: (message) => {
+              usageLimits.set(config.agents[agentId]?.provider ?? "", Date.now() + USAGE_LIMIT_WAIT_MS);
+              held.hold(message);
+              logger.warn("Waiting for the provider's usage limit to pass", { agentId });
+            },
           })
             .catch((err) => {
               logger.error("handleMessage error", err);
@@ -690,6 +781,12 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
       const now = Date.now();
       if (now - lastSchedulerRun >= SCHEDULER_INTERVAL_MS) {
         lastSchedulerRun = now;
+        const lastTick = readTick();
+        writeTick(now);
+        // Longer than a minute, and something may have been missed
+        if (lastTick && now - lastTick > 90_000) {
+          catchUp(tasksDir, queueDir, new Date(lastTick), new Date(now), config.env, { timezone: config.timezone, history }).catch((err) => logger.error("Could not catch up on what was missed", err));
+        }
         processTasksNonBlocking(tasksDir, queueDir, new Date(), config.env, { timezone: config.timezone, history }).catch((err) => {
           logger.error("Scheduler tick error", err);
         });

@@ -44,12 +44,12 @@
 	async function save() {
 		saving = true;
 		const body = { ...$state.snapshot(draft), cron };
-		const result = await change(editing ? api<Saved>('PUT', url('jobs', editing), body) : api<Saved>('POST', 'jobs', body), 'Job saved');
+		const result = await change(editing ? api<Saved>('PUT', url('jobs', editing), body) : api<Saved>('POST', 'jobs', body), 'Schedule saved');
 		saving = false;
 		if (result) open = false;
 	}
 	async function remove() {
-		if (await change(api<Saved>('DELETE', url('jobs', editing)), 'Job deleted')) open = false;
+		if (await change(api<Saved>('DELETE', url('jobs', editing)), 'Schedule deleted')) open = false;
 	}
 	const toggle = (job: Job, on: boolean) => change(api<Saved>('PUT', url('jobs', job.id, 'enabled'), { enabled: on }), on ? `${job.name} is on` : `${job.name} is paused`);
 	async function runNow(job: Job) {
@@ -74,8 +74,8 @@
 	const results = { ok: 'Finished', quiet: 'Nothing to do', stopped: 'Stopped', failed: 'Failed', broken: 'Failed' };
 </script>
 
-<Page title="Jobs" about="Things your agents do on a schedule. Times are {zoneName(s.timezone)}.">
-	{#snippet actions()}<Button onclick={() => edit()}><HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />New job</Button>{/snippet}
+<Page title="Schedules" about="Things your agents do on a schedule. Times are {zoneName(s.timezone)}.">
+	{#snippet actions()}<Button onclick={() => edit()}><HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />New schedule</Button>{/snippet}
 	<ul class="flex flex-col divide-y border-y text-sm">
 		{#each s.jobs as job (job.id)}
 			<li class="flex flex-wrap items-center gap-x-6 gap-y-3 py-4">
@@ -97,7 +97,7 @@
 				</div>
 			</li>
 		{:else}
-			<li class="text-muted-foreground py-4">No jobs yet.</li>
+			<li class="text-muted-foreground py-4">No schedules yet.</li>
 		{/each}
 	</ul>
 </Page>
@@ -105,7 +105,7 @@
 <Dialog.Root bind:open>
 	<Dialog.Content class="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
 		<Dialog.Header>
-			<Dialog.Title>{editing ? 'Edit job' : 'New job'}</Dialog.Title>
+			<Dialog.Title>{editing ? 'Edit schedule' : 'New schedule'}</Dialog.Title>
 			<Dialog.Description>What should happen, and when?</Dialog.Description>
 		</Dialog.Header>
 		<Field.FieldGroup>
@@ -135,15 +135,15 @@
 					<InputGroup.Input id="job-check" placeholder="Optional command" bind:value={() => draft.check, (v) => { draft.check = v; tested = null; }} />
 					<InputGroup.Addon align="inline-end"><InputGroup.Button disabled={!draft.check.trim() || testing} onclick={test}>{testing ? 'Testing…' : 'Test'}</InputGroup.Button></InputGroup.Addon>
 				</InputGroup.Root>
-				{#if tested}<Field.FieldDescription class={['wrap-anywhere', tested.result === 'broken' && 'text-destructive']}>{{ pass: 'It passed, so the job would run.', quiet: 'Nothing to do, so the job wouldn’t run.', broken: 'The check isn’t working.' }[tested.result]}{#if tested.output} It said: {tested.output}{/if}</Field.FieldDescription>{/if}
+				{#if tested}<Field.FieldDescription class={['wrap-anywhere', tested.result === 'broken' && 'text-destructive']}>{{ pass: 'It passed, so it would run.', quiet: 'Nothing to do, so it wouldn’t run.', broken: 'The check isn’t working.' }[tested.result]}{#if tested.output} It said: {tested.output}{/if}</Field.FieldDescription>{/if}
 			</Field.Field>
 		</Field.FieldGroup>
 		<Dialog.Footer>
 			{#if editing}<Button variant="destructive" class="sm:mr-auto" onclick={() => (deleting = true)}>Delete</Button>{/if}
 			<Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
-			<Button disabled={!ready || saving} onclick={save}>Save job</Button>
+			<Button disabled={!ready || saving} onclick={save}>Save schedule</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
-<Confirm bind:open={deleting} title="Delete this job?" text="It will stop running. Its past activity stays." action="Delete job" onconfirm={remove} />
+<Confirm bind:open={deleting} title="Delete this schedule?" text="It will stop running. Its past activity stays." action="Delete schedule" onconfirm={remove} />
 <RunSheet bind:id={run} />

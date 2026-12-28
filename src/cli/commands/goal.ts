@@ -252,7 +252,8 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
       if (!/^G?\d+$/i.test(first ?? "")) {
         if (!agent) throw new GoalError("Say who it's for, with --for, or which goal it's part of, such as G1.");
         if (flag("every") || flag("after")) throw new GoalError("For --every or --after, make it part of a goal: turboclaw goal help");
-        const task = goals.addSingle(by, agent, { title: [first, ...rest].filter(Boolean).join(" "), details: flag("details"), due: flag("due") });
+        const during = Number(process.env.TURBOCLAW_GOAL_ID) || undefined;
+        const task = goals.addSingle(by, agent, { title: [first, ...rest].filter(Boolean).join(" "), details: flag("details"), due: flag("due") }, during);
         const name = config.agents[agent]!.name;
         const isLater = Boolean(task.due && task.due > goals.today());
         if (!isLater) await wakeAgents(goals, task.goal_id, [agent], config, queueDir);

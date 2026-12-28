@@ -40,13 +40,13 @@
 		}
 		return groups;
 	});
-	const from = (e: Entry) => e.jobName ?? (e.kind === 'run' ? { message: 'Telegram', heartbeat: 'Heartbeat', job: 'Job', other: 'Command line' }[e.source] : '');
+	const from = (e: Entry) => e.jobName ?? (e.kind === 'run' ? { message: 'Telegram', heartbeat: 'Heartbeat', job: 'Schedule', other: 'Command line' }[e.source] : '');
 </script>
 
 <Page title="Activity" about="Everything your agents have done, newest first.">
 	<div class="flex flex-wrap items-center gap-3">
 		<Pick label="Agent" bind:value={agent} options={[{ value: 'all', label: 'All agents' }, ...s.agents.map((a) => ({ value: a.id, label: a.name }))]} />
-		<Pick label="Started by" bind:value={source} options={[{ value: 'all', label: 'Messages and jobs' }, { value: 'message', label: 'Messages only' }, ...s.jobs.map((j) => ({ value: j.id, label: j.name }))]} />
+		<Pick label="Started by" bind:value={source} options={[{ value: 'all', label: 'Everything' }, { value: 'message', label: 'Messages only' }, ...s.jobs.map((j) => ({ value: j.id, label: j.name }))]} />
 		<div class="flex items-center gap-2"><Switch id="failed" bind:checked={failed} /><Label for="failed">Failed only</Label></div>
 	</div>
 	{#each days as d (d.name)}
@@ -75,7 +75,7 @@
 		</section>
 	{:else}
 		{@const filtered = agent !== 'all' || source !== 'all' || failed}
-		{#if shown}<Empty.Root><Empty.Header><Empty.Title>{filtered ? 'Nothing matches' : 'Nothing yet'}</Empty.Title><Empty.Description>{filtered ? 'Try a different agent or job.' : 'Runs show up here as agents work.'}</Empty.Description></Empty.Header></Empty.Root>
+		{#if shown}<Empty.Root><Empty.Header><Empty.Title>{filtered ? 'Nothing matches' : 'Nothing yet'}</Empty.Title><Empty.Description>{filtered ? 'Try a different agent or schedule.' : 'Runs show up here as agents work.'}</Empty.Description></Empty.Header></Empty.Root>
 		{:else}<p class="text-muted-foreground text-sm">Loading…</p>{/if}
 	{/each}
 	{#if shown?.more}<Button class="w-fit" variant="outline" onclick={() => (count += 60)}>Show more</Button>{/if}

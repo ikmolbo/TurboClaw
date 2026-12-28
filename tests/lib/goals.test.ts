@@ -168,7 +168,8 @@ describe("reviews", () => {
     db.run("ALTER TABLE goals DROP COLUMN rules");
     db.run("ALTER TABLE tasks DROP COLUMN after_id");
     for (const table of ["tasks", "goals"]) db.run(`ALTER TABLE ${table} DROP COLUMN strikes`);
-    for (const column of ["goals DROP COLUMN single", "goals DROP COLUMN woken", "tasks DROP COLUMN sent_back"]) db.run(`ALTER TABLE ${column}`);
+    for (const column of ["goals DROP COLUMN single", "goals DROP COLUMN woken", "goals DROP COLUMN started_by", "tasks DROP COLUMN sent_back"]) db.run(`ALTER TABLE ${column}`);
+    db.run("DROP TABLE wakes");
     db.run("PRAGMA user_version = 1");
     db.close();
     expect(goals.goal(1)).toMatchObject({ title: "Grow", review_every: 7, ask_first: 0, rules: "" });
@@ -380,6 +381,27 @@ describe("single tasks", () => {
     goals.addSingle("person", "sam", { title: "Call the printer" });
     expect(goals.brief("sam")).toContain("from your person");
     expect(goals.brief("sam")).not.toContain("you gave to others");
+  });
+});
+
+describe("going round in circles", () => {
+  test("one piece of work can only lead to so many tasks in a day, through however many agents", () => {
+    let during: number | undefined;
+    const agents = ["roger", "sam"];
+    for (let i = 0; i < 11; i++) during = goals.addSingle(agents[i % 2]!, agents[(i + 1) % 2]!, { title: `Round ${i}` }, during).goal_id;
+    expect(() => goals.addSingle("sam", "roger", { title: "Another" }, during)).toThrow("already led to 10 tasks");
+    // Something new that a person asked for is separate, and tomorrow is another day
+    goals.addSingle("sam", "roger", { title: "Asked for" });
+    goals.addSingle("person", "roger", { title: "Mine" }, during);
+    on("2027-01-05");
+    goals.addSingle("sam", "roger", { title: "Next day" }, during);
+  });
+
+  test("an agent can only start so many goals by itself", () => {
+    for (let i = 0; i < 5; i++) make();
+    const { id } = goals.add("roger", { agent: "roger", title: "One more" });
+    expect(() => goals.setStatus("roger", id, "active")).toThrow("already leads 5 goals");
+    expect(goals.setStatus("person", id, "active").status).toBe("active");
   });
 });
 

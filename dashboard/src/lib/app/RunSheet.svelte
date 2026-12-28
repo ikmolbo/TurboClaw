@@ -16,7 +16,7 @@
 			(error) => { showError(error); id = ''; }
 		);
 	});
-	const from = $derived(!run ? '' : run.source === 'job' ? `Job: ${run.jobName}` : { message: 'Message on Telegram', heartbeat: 'Heartbeat', other: 'Sent from the command line' }[run.source]);
+	const from = $derived(!run ? '' : run.source === 'job' ? (run.jobName ?? 'Schedule') : { message: 'Message on Telegram', heartbeat: 'Heartbeat', other: 'Sent from the command line' }[run.source]);
 	const used = $derived(run?.usage ? run.usage.input + run.usage.output + run.usage.cacheWrite : 0);
 </script>
 

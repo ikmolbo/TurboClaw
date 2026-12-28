@@ -326,6 +326,24 @@ Bundled skills, which every agent gets, including any added later:
 
 See `skills/README.md` for adding custom skills.
 
+## Limits
+
+Agents can wake each other and work while you're asleep, so there are limits on how far that can go. When a daily one is reached, work that agents start by themselves waits until tomorrow, and you're told on Telegram. You can always message an agent yourself.
+
+```yaml
+limits:                       # these are the defaults, and can be changed in the dashboard
+  session_cost: 5             # dollars. A session stops there, and can be told to carry on
+  session_minutes: 60         # for a session that nobody is waiting for
+  agent_daily_cost: 15
+  daily_cost: 40              # all agents together
+  agent_daily_sessions: 100   # how often one agent may be woken
+  goal_daily_wakes: 20        # how often agents may be woken for one goal or task
+```
+
+Costs are what the tokens would come to at API prices. On a subscription you aren't charged that, but it's a fair measure of how much of it is used. For Codex and OpenCode it's an estimate, on the high side.
+
+An agent also can't start more than ten tasks for others in a day from one piece of work, however many agents it goes through, or lead more than five goals at once. A task that keeps failing is given up on. A conversation is summed up when it gets long, so that replies don't cost more and more. If your provider's own usage limit is reached, work waits until it passes.
+
 ## Memory
 
 Agents forget everything between sessions except what they save. Each memory is one fact, with a type (preference, lesson, decision and so on). A short-term one goes after 30 days, and a lasting one stays. When a session starts, TurboClaw gives the agent its lasting memories and the last week's notes, up to a limit, and the agent can search the rest.
@@ -487,6 +505,7 @@ src/
     goals.ts                 # Long-term goals, and what agents are told about them
     goal-wake.ts             # Wakes agents for goals and tasks, and takes results back
     role.ts                  # Reads an agent's ROLE.md
+    limits.ts                # What agents may use, and holding work back
     memory.ts                # What agents remember, and what they start with
     memory-import.ts         # Takes in memories from files
     memory-tidy.ts           # The weekly job

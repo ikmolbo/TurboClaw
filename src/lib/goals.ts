@@ -45,7 +45,8 @@ const SCHEMA = `
 /** What each version of the database added, in order. Never change one: add another. */
 const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEFAULT 7; ALTER TABLE goals ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0", "ALTER TABLE goals ADD COLUMN rules TEXT NOT NULL DEFAULT ''", "ALTER TABLE tasks ADD COLUMN after_id INTEGER REFERENCES tasks(id)",
   "ALTER TABLE tasks ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0; ALTER TABLE goals ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0",
-  "ALTER TABLE goals ADD COLUMN single INTEGER NOT NULL DEFAULT 0; ALTER TABLE goals ADD COLUMN woken INTEGER NOT NULL DEFAULT 0; ALTER TABLE tasks ADD COLUMN sent_back INTEGER NOT NULL DEFAULT 0"];
+  "ALTER TABLE goals ADD COLUMN single INTEGER NOT NULL DEFAULT 0; ALTER TABLE goals ADD COLUMN woken INTEGER NOT NULL DEFAULT 0; ALTER TABLE tasks ADD COLUMN sent_back INTEGER NOT NULL DEFAULT 0",
+  "CREATE TABLE wakes (goal_id INTEGER NOT NULL REFERENCES goals(id), day TEXT NOT NULL, times INTEGER NOT NULL, PRIMARY KEY (goal_id, day)); ALTER TABLE goals ADD COLUMN started_by INTEGER REFERENCES goals(id)"];
 export const DEFAULT_REVIEW = 7;
 /**
  * When to stop waking an agent for something it isn't getting done. A session
@@ -56,6 +57,9 @@ const MAX_STRIKES = 6;
 /** A single task has no schedule, so it's tried again after this long. */
 const RETRY_MS = 3_600_000;
 const MAX_SENT_BACK = 3;
+/** Agents can give each other tasks, which can lead to more. Whatever starts it all, this is where it ends for the day. */
+const MAX_CHAIN = 10;
+const MAX_LED = 5;
 
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const daysBetween = (from: string, to: string) => Math.round((asDate(to).getTime() - asDate(from).getTime()) / 86_400_000);
@@ -259,6 +263,10 @@ export class Goals extends Store {
   setStatus(by: string, id: number, status: GoalStatus, why = ""): Goal {
     const goal = this.goal(id);
     if (goal.status === status) return goal;
+    if (status === "active" && by !== "person") {
+      const led = this.goals().filter((g) => g.agent === goal.agent && g.status === "active").length;
+      if (led >= MAX_LED) throw new GoalError(`${goal.agent} already leads ${led} goals, which is the most at a time. Finish or pause one first, or ask your person to start this one in the dashboard.`);
+    }
     return this.change((db) => {
       db.query("UPDATE goals SET status = ?, strikes = 0 WHERE id = ?").run(status, id);
       // An agreed plan starts when it's agreed, not when it was first written down
@@ -337,12 +345,17 @@ export class Goals extends Store {
   }
 
   /** Give another agent a task by itself. One from a person is the agent's own to report on. */
-  addSingle(by: string, agent: string, input: { title: string; details?: string; due?: string }): GoalTask {
+  addSingle(by: string, agent: string, input: { title: string; details?: string; due?: string }, during?: number): GoalTask {
     if (by === agent) throw new GoalError("That's for you, so just do it. To do it later, use turboclaw schedule. For more than one session's work, use a goal.");
     if (!input.title.trim()) throw new GoalError("Give the task a title.");
+    const root = by === "person" || !during ? null : this.rootOf(during);
+    if (root !== null) {
+      const [chain] = this.all<{ n: number }>("SELECT count(*) AS n FROM goals g WHERE started_by = ? AND EXISTS (SELECT 1 FROM log WHERE goal_id = g.id AND day = ? AND kind = 'status')", root, this.today());
+      if (chain!.n >= MAX_CHAIN) throw new GoalError(`This has already led to ${chain!.n} tasks for other agents today, which is the limit. Do what you can yourself, and tell your person where it has got to.`);
+    }
     const lead = by === "person" ? agent : by;
     return this.change((db) => {
-      const { id } = db.query("INSERT INTO goals (agent, title, status, start, single, review_every) VALUES (?, ?, 'active', ?, 1, NULL) RETURNING id").get(lead, input.title.trim(), this.today()) as { id: number };
+      const { id } = db.query("INSERT INTO goals (agent, title, status, start, single, review_every, started_by) VALUES (?, ?, 'active', ?, 1, NULL, ?) RETURNING id").get(lead, input.title.trim(), this.today(), root) as { id: number };
       this.log(db, { goal: id, by, kind: "status", text: "active" });
       return this.addTask(by, id, { ...input, agent });
     });
@@ -366,9 +379,22 @@ export class Goals extends Store {
     });
   }
 
+  /** The goal or task that a chain of tasks began with. */
+  private rootOf(id: number): number {
+    const [goal] = this.all<{ started_by: number | null }>("SELECT started_by FROM goals WHERE id = ?", id);
+    return goal?.started_by ?? id;
+  }
+
   /** Remember that someone was woken for this, so that a single task isn't tried again too soon. */
-  markWoken(id: number): void {
-    this.change((db) => db.query("UPDATE goals SET woken = ? WHERE id = ?").run(this.now().getTime(), id));
+  markWoken(id: number, times = 1): void {
+    this.change((db) => {
+      db.query("UPDATE goals SET woken = ? WHERE id = ?").run(this.now().getTime(), id);
+      db.query("INSERT INTO wakes VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET times = times + excluded.times").run(id, this.today(), times);
+    });
+  }
+
+  wokenToday(id: number): number {
+    return this.all<{ times: number }>("SELECT times FROM wakes WHERE goal_id = ? AND day = ?", id, this.today())[0]?.times ?? 0;
   }
 
   /** Single tasks that weren't finished last time, or whose day has come. */

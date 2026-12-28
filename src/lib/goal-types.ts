@@ -29,6 +29,8 @@ export interface Goal {
   rules: string;
   /** 1 for a task given to another agent by itself: it has a goal of its own, which is never shown. */
   single: number;
+  /** The goal or task that led to this one, however many tasks there were in between. */
+  started_by: number | null;
   /** When an agent was last woken for it. */
   woken: number;
   /** Goes up each time the lead's session comes to nothing, until the goal is paused. */

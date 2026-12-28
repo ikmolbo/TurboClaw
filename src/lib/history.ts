@@ -62,7 +62,7 @@ export function describeStep(tool: string, input: Record<string, any>): string {
 export interface ActiveRun {
   id: string;
   step(text: string): void;
-  end(result: { status: Run["status"]; reply?: string; error?: string; usage?: Usage }): void;
+  end(result: { status: Run["status"]; reply?: string; error?: string; usage?: Usage; cost?: number }): void;
 }
 
 export class History {
@@ -98,10 +98,10 @@ export class History {
       step: (text) => {
         if (record.steps.length < MAX_STEPS) record.steps.push(clip(text, 400));
       },
-      end: ({ status, reply = "", error, usage }) => {
+      end: ({ status, reply = "", error, usage, cost }) => {
         // Ending twice (an error, then the process closing) must not record it twice
         if (!this.running.delete(record.id)) return;
-        Object.assign(record, { endedAt: Date.now(), status, reply: clip(reply, MAX_TEXT), error: error && clip(error.trim(), 4000), usage });
+        Object.assign(record, { endedAt: Date.now(), status, reply: clip(reply, MAX_TEXT), error: error && clip(error.trim(), 4000), usage, cost });
         this.append(record);
         this.quietly(() => fs.rmSync(marker, { force: true }));
       },

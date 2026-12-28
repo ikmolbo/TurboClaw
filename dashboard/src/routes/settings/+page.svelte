@@ -3,7 +3,7 @@
 	import Pick from '#lib/app/Pick.svelte';
 	import Confirm from '#lib/app/Confirm.svelte';
 	import Unsaved from '#lib/app/Unsaved.svelte';
-	import { api, change, live, showError, undoChange, type ChangeInfo, type Saved } from '#lib/app/live.svelte.js';
+	import { api, change, live, showError, undoChange, type ChangeInfo, type Limits, type Saved } from '#lib/app/live.svelte.js';
 	import { moment, zoneName } from '#lib/app/format.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -16,7 +16,7 @@
 	const s = $derived(live.state!);
 	const read = () => ({
 		defaultModel: live.state!.settings.defaultModel, timezone: live.state!.timezone, historyDays: String(live.state!.settings.historyDays),
-		voice: { ...live.state!.settings.voice }, users: live.state!.settings.users.join('\n')
+		voice: { ...live.state!.settings.voice }, limits: Object.fromEntries(Object.entries(live.state!.settings.limits).map(([k, v]) => [k, String(v)])) as Record<keyof Limits, string>, users: live.state!.settings.users.join('\n')
 	});
 	let form = $state(read());
 	let saved = $state(JSON.stringify(read()));
@@ -31,6 +31,15 @@
 	const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const zones = $derived([...new Set(['Europe/London', 'UTC', local, form.timezone])].map((z) => ({ value: z, label: zoneName(z) })));
 	const days = $derived([...new Set(['30', '90', '365', form.historyDays])].map((d) => ({ value: d, label: d === '365' ? '1 year' : `${d} days` })));
+
+	const limits: { key: keyof Limits; label: string; about: string }[] = [
+		{ key: 'session_cost', label: 'One session, in dollars', about: 'It stops there, and you can tell it to carry on.' },
+		{ key: 'agent_daily_cost', label: 'One agent in a day, in dollars', about: '' },
+		{ key: 'daily_cost', label: 'All agents in a day, in dollars', about: '' },
+		{ key: 'session_minutes', label: 'One session, in minutes', about: 'For work you aren’t waiting for.' },
+		{ key: 'agent_daily_sessions', label: 'Times an agent may be woken in a day', about: '' },
+		{ key: 'goal_daily_wakes', label: 'Times agents may be woken for one goal or task in a day', about: 'Stops them passing work back and forth.' }
+	];
 
 	function reset() {
 		form = read();
@@ -57,6 +66,7 @@
 			? await change(api<Saved>('PUT', 'settings-file', { text, hash: file!.hash }), 'Settings file saved', reset)
 			: await change(api<Saved>('PUT', 'settings', {
 				defaultModel: form.defaultModel, timezone: form.timezone, historyDays: Number(form.historyDays), voice: $state.snapshot(form.voice),
+				limits: Object.fromEntries(Object.entries(form.limits).map(([k, v]) => [k, Number(v)])),
 				users: form.users.split(/[\s,]+/).filter(Boolean).map(Number)
 			}), 'Settings saved', reset);
 		saving = false;
@@ -93,7 +103,7 @@
 		<Tabs.Content value="general">
 			<Field.FieldGroup class="max-w-xl">
 				<Field.Field><Field.FieldLabel for="model">Model for new agents</Field.FieldLabel><Pick id="model" bind:value={form.defaultModel} options={[...new Set([...s.models, form.defaultModel])]} /></Field.Field>
-				<Field.Field><Field.FieldLabel for="zone">Time zone for jobs</Field.FieldLabel><Pick id="zone" bind:value={form.timezone} options={zones} /><Field.FieldDescription>Changing this moves every job that runs at a set time.</Field.FieldDescription></Field.Field>
+				<Field.Field><Field.FieldLabel for="zone">Time zone for schedules</Field.FieldLabel><Pick id="zone" bind:value={form.timezone} options={zones} /><Field.FieldDescription>Changing this moves everything that runs at a set time.</Field.FieldDescription></Field.Field>
 				<Field.Field><Field.FieldLabel for="days">Keep activity for</Field.FieldLabel><Pick id="days" bind:value={form.historyDays} options={days} /></Field.Field>
 				<Field.Field><Field.FieldLabel for="users">Who can message your bots</Field.FieldLabel><Textarea id="users" rows={3} bind:value={form.users} /><Field.FieldDescription>Telegram user IDs, one per line. The first one gets heartbeats and test messages.</Field.FieldDescription></Field.Field>
 				<Field.Field orientation="horizontal"><Field.FieldContent><Field.FieldLabel for="voice">Voice messages</Field.FieldLabel><Field.FieldDescription>Turn them into text.</Field.FieldDescription></Field.FieldContent><Switch id="voice" bind:checked={form.voice.enabled} /></Field.Field>
@@ -101,6 +111,13 @@
 					<Field.Field><Field.FieldLabel for="voice-provider">Voice provider</Field.FieldLabel><Pick id="voice-provider" bind:value={form.voice.provider} options={s.settings.providers.filter((p) => p.url || p.name === form.voice.provider).map((p) => p.name)} /><Field.FieldDescription>Any provider with a web address, set under Keys.</Field.FieldDescription></Field.Field>
 					<Field.Field><Field.FieldLabel for="voice-model">Voice model</Field.FieldLabel><Input id="voice-model" class="font-mono" placeholder="whisper-large-v3-turbo" bind:value={form.voice.model} /></Field.Field>
 				{/if}
+				<Field.FieldSet>
+					<Field.FieldLegend>Limits</Field.FieldLegend>
+					<Field.FieldDescription>At a daily limit, work that agents start by themselves waits until tomorrow. You can still message them. Costs are what the tokens would come to at API prices, so a subscription isn’t charged them.</Field.FieldDescription>
+					<div class="grid gap-4 sm:grid-cols-2">
+						{#each limits as l (l.key)}<Field.Field><Field.FieldLabel for={l.key}>{l.label}</Field.FieldLabel><Input id={l.key} type="number" min="0" step="any" bind:value={() => form.limits[l.key], (v) => (form.limits[l.key] = String(v))} />{#if l.about}<Field.FieldDescription>{l.about}</Field.FieldDescription>{/if}</Field.Field>{/each}
+					</div>
+				</Field.FieldSet>
 			</Field.FieldGroup>
 		</Tabs.Content>
 		<Tabs.Content value="keys" class="flex flex-col gap-6">

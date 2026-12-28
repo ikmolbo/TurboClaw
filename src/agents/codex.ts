@@ -114,7 +114,7 @@ export function runCodex(run: HarnessRun): StreamingHandle {
   };
 
   const messages = new Messages(callbacks.onChunk);
-  return runConversation({ name: "Codex", args: [run.program, "app-server"], cwd, env }, callbacks, messages, (rpc) => {
+  return runConversation({ name: "Codex", args: [run.program, "app-server"], cwd, env, maxCost: run.maxCost }, callbacks, messages, (rpc) => {
     let thread: string | undefined;
     let turn: string | undefined;
     // By turn, because resuming repeats the figures of the one before

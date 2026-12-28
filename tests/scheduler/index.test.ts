@@ -31,6 +31,8 @@ import {
   saveTask,
   executeTask,
   processTasksNonBlocking,
+  catchUp,
+  shortestGap,
   type Task,
   type TaskFile,
 } from "../../src/scheduler/index";
@@ -917,4 +919,38 @@ describe("processTasksNonBlocking — lastRun updated BEFORE execution", () => {
     const result = await processTasksNonBlocking(tasksDir, queueDir, now);
     expect(result.errors).toBeGreaterThan(0);
   });
+});
+
+// ============================================================================
+// 9. Catching up, and how often something runs
+// ============================================================================
+describe("catchUp", () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "turboclaw-catch-up-")); mkdirSync(join(dir, "tasks")); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const add = (name: string, schedule: string, more: object = {}) => writeFileSync(join(dir, "tasks", `${name}.yaml`), YAML.stringify({ ...makeAgentMessageTask({ schedule }), name, ...more }));
+  const run = (since: string, now: string) => catchUp(join(dir, "tasks"), join(dir, "queue"), new Date(since), new Date(now), {}, { timezone: "UTC" });
+
+  test("runs what was missed, once each", async () => {
+    add("daily", "0 9 * * *");
+    add("often", "*/5 * * * *");
+    add("later", "0 11 * * *");
+    add("off", "0 9 * * *", { enabled: false });
+    add("nonsense", "whenever");
+    expect((await run("2027-01-04T08:50:00Z", "2027-01-04T10:02:30Z")).sort()).toEqual(["daily", "often"]);
+    expect(await run("2027-01-04T08:50:00Z", "2027-01-04T10:02:50Z")).toEqual(["often"].filter(() => false));
+  });
+
+  test("leaves what's due this minute to run as usual, and what is long past", async () => {
+    add("now", "0 9 * * *");
+    expect(await run("2027-01-04T08:50:00Z", "2027-01-04T09:00:10Z")).toEqual([]);
+    expect(await run("2027-01-01T08:50:00Z", "2027-01-04T22:00:00Z")).toEqual([]);
+    expect(await run("2027-01-01T08:50:00Z", "2027-01-04T20:00:00Z")).toEqual(["now"]);
+  });
+});
+
+test("shortestGap", () => {
+  expect(shortestGap("*/10 * * * *")).toBe(10);
+  expect(shortestGap("0,5 9 * * *")).toBe(5);
+  expect(shortestGap("0 9 * * 1-5")).toBe(1440);
 });

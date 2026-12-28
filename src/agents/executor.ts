@@ -12,6 +12,7 @@ import { mcpArgs } from "../lib/mcp";
 import type { Usage } from "../lib/history";
 import type { Goals } from "../lib/goals";
 import type { Memories } from "../lib/memory";
+import { dollars, limitsOf } from "../lib/limits";
 import { DRAIN_MS } from "../lib/processes";
 import { isNewToClaude } from "../lib/harness-sessions";
 import { agentHarness, ensureHarness, findHarness, harnessTitle, installCommand, type OtherHarness } from "./harness";
@@ -26,6 +27,8 @@ export interface ExecutionResult {
   exitCode?: number;
   /** Tokens used. Only known for streaming runs. */
   usage?: Usage;
+  /** Dollars, at API prices, if the program says. */
+  cost?: number;
 }
 
 /**
@@ -143,6 +146,8 @@ export interface ExecuteOptions {
   /** Where the agent's long-term goals are kept, and what it remembers. */
   goals?: Goals;
   memories?: Memories;
+  /** The goal or task this session is for. */
+  goalId?: number;
 }
 
 /**
@@ -174,10 +179,18 @@ function baseEnv(options: ExecuteOptions): NodeJS.ProcessEnv {
   // CLAUDECODE would make Claude Code think it is running inside itself
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.CLAUDECODE;
+  // A conversation can go on for months. Beyond this it is summed up, or each reply would cost more than the last
+  env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ??= "200000";
   Object.assign(env, options.config?.env);
   if (options.agentId) env.TURBOCLAW_AGENT_ID = options.agentId;
+  // So that what it starts can be traced back to this, however many agents it goes through
+  if (options.goalId) env.TURBOCLAW_GOAL_ID = String(options.goalId);
+  else delete env.TURBOCLAW_GOAL_ID;
   return env;
 }
+
+/** Why a session was cut short, for whoever is reading. */
+export const overBudget = (config: Config | undefined) => `I stopped here, because this session reached its limit of ${dollars(limitsOf(config).session_cost)}. Say “carry on” if you want me to go on. The limit is in the dashboard's settings.`;
 
 /** Said only to other harnesses, whose own instructions are for someone watching a terminal. */
 const REPLY_CONTEXT = `Your last message is sent to the person as your reply, in Markdown. They may not see anything you write before it, or the output of your commands, so put everything they need in it. Nobody can answer questions or give approval while you work: if you need something, ask in your reply.`;
@@ -200,6 +213,7 @@ function executeElsewhere(harness: OtherHarness, workingDirectory: string, messa
     const run: HarnessRun = {
       program, cwd: workingDirectory, message, env: baseEnv(options), options, callbacks,
       providerName: agent.provider, provider: options.config!.providers[agent.provider], model: agent.model,
+      maxCost: { dollars: limitsOf(options.config).session_cost, message: overBudget(options.config) },
       systemContext: `${buildSystemContext(options.agentId, folders, ensureFilesDir(workingDirectory), Boolean(options.goals), colleagues(options), readRole(workingDirectory))}\n\n${REPLY_CONTEXT}`,
     };
     handle = begin(run);
@@ -268,6 +282,8 @@ function buildSpawnParams(
   if (options.config && options.agentId) {
     args.push(...mcpArgs(options.config, options.agentId));
   }
+
+  if (options.config) args.push("--max-budget-usd", String(limitsOf(options.config).session_cost));
 
   const folders = extraFolders(options);
   if (folders.length > 0) args.push("--add-dir", ...folders.map((f) => f.path));
@@ -338,6 +354,7 @@ export async function executePrompt(
   }
 
   const { claudePath, args, env } = buildSpawnParams(workingDirectory, message, options);
+  args.push("--output-format=json"); // Which says what it used
 
   logger.info("Executing Claude", {
     workingDir: workingDirectory,
@@ -377,6 +394,11 @@ export async function executePrompt(
     options.onStart?.(cancelHandle(childProcess));
 
     whenFinished(childProcess, (code, killed) => {
+      const ended = parseEvent(output);
+      const result = Array.isArray(ended) ? ended.at(-1) : ended;
+      const isOverBudget = result?.subtype === "error_max_budget_usd";
+      const used = { usage: readUsage(result?.usage), cost: typeof result?.total_cost_usd === "number" ? result.total_cost_usd as number : undefined };
+      if (result?.type === "result") output = isOverBudget ? overBudget(options.config) : String(result.result ?? "");
       if (code === 0) {
         logger.info("Claude execution completed", {
           exitCode: code,
@@ -386,6 +408,7 @@ export async function executePrompt(
           success: true,
           output: output.trim(),
           exitCode: code,
+          ...used,
         });
       } else {
         logger.error("Claude execution failed", {
@@ -394,9 +417,10 @@ export async function executePrompt(
         });
         resolve({
           success: false,
-          error: killed ?? (stripVTControlCharacters(errorOutput) || "Claude execution failed"),
+          error: killed ?? (isOverBudget ? "It reached the limit for one session" : stripVTControlCharacters(errorOutput) || "Claude execution failed"),
           output: output.trim(),
           exitCode: code,
+          ...used,
         });
       }
     });
@@ -450,6 +474,12 @@ function readUsage(usage: any): Usage | undefined {
   };
 }
 
+function addUp(all: Usage[]): Usage | undefined {
+  if (!all.length) return undefined;
+  const sum = (key: keyof Usage) => all.reduce((n, u) => n + u[key], 0);
+  return { input: sum("input"), output: sum("output"), cacheWrite: sum("cacheWrite"), cacheRead: sum("cacheRead") };
+}
+
 /**
  * Execute a Claude prompt with streaming output.
  * Uses --output-format=stream-json for real-time token streaming.
@@ -484,6 +514,10 @@ export function executePromptStreaming(
   let errorOutput = "";
   let lineBuffer = "";
   let usage: Usage | undefined;
+  let cost: number | undefined;
+  let isOverBudget = false;
+  /** What each of the model's answers used, in case it is stopped before it adds them up. */
+  const usageSoFar = new Map<string, Usage>();
 
   const handleLine = (line: string) => {
     const event = parseEvent(line);
@@ -497,6 +531,8 @@ export function executePromptStreaming(
         callbacks.onChunk(delta.text);
       }
     } else if (event.type === "assistant" && Array.isArray(event.message?.content)) {
+      const used = readUsage(event.message.usage);
+      if (used && event.message.id) usageSoFar.set(event.message.id, used);
       for (const block of event.message.content) {
         if (block.type === "tool_use" && block.name) {
           callbacks.onToolUse?.({ name: block.name, input: block.input ?? {} });
@@ -507,6 +543,8 @@ export function executePromptStreaming(
     } else if (event.type === "result") {
       if (typeof event.result === "string") resultText = event.result;
       usage = readUsage(event.usage);
+      if (typeof event.total_cost_usd === "number") cost = event.total_cost_usd;
+      isOverBudget = event.subtype === "error_max_budget_usd";
     }
   };
 
@@ -538,7 +576,8 @@ export function executePromptStreaming(
     handleLine(lineBuffer);
 
     // Prefer the result event text, fall back to accumulated chunks
-    const output = resultText || textFromChunks;
+    const output = [resultText || textFromChunks, isOverBudget && overBudget(options.config)].filter(Boolean).join("\n\n");
+    usage ??= addUp([...usageSoFar.values()]);
 
     if (code === 0) {
       callbacks.onComplete({
@@ -546,14 +585,16 @@ export function executePromptStreaming(
         output: output.trim(),
         exitCode: code,
         usage,
+        cost,
       });
     } else {
       callbacks.onComplete({
         success: false,
-        error: killed ?? (stripVTControlCharacters(errorOutput) || "Claude execution failed"),
+        error: killed ?? (isOverBudget ? "It reached the limit for one session" : stripVTControlCharacters(errorOutput) || "Claude execution failed"),
         output: output.trim(),
         exitCode: code,
         usage,
+        cost,
       });
     }
   });

@@ -5,7 +5,7 @@ import { select, text, confirm, intro, outro, cancel } from "@clack/prompts";
 import type { Task } from "../../scheduler/index";
 import type { Config } from "../../config/index";
 import { personOf } from "../../lib/person";
-import { validateTask, getNextRunTime, saveTask } from "../../scheduler/index";
+import { validateTask, getNextRunTime, saveTask, shortestGap } from "../../scheduler/index";
 import chalk from "chalk";
 
 const DEFAULT_TASKS_DIR = path.join(process.env.HOME || "~", ".turboclaw", "tasks");
@@ -152,6 +152,11 @@ export async function addSchedule(tasksDir: string = DEFAULT_TASKS_DIR, args?: s
       next = getNextRunTime(task.schedule, new Date(), timezone);
     } catch {
       throw new Error(`The task wasn't created. "${task.schedule}" isn't a schedule. For 9:00 on weekdays, use "0 9 * * 1-5".`);
+    }
+
+    // A check in front costs nothing when there's nothing to do. Without one, an agent is woken every time
+    if (isForAgent && process.env.TURBOCLAW_AGENT_ID && !parsed.condition && shortestGap(task.schedule, timezone) < 30) {
+      throw new Error("The task wasn't created. That would wake an agent more than twice an hour. Do it less often, or add --condition with a command that only succeeds when there's something to do.");
     }
 
     // Generate filename

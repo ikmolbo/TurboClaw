@@ -25,5 +25,5 @@
 		<Button class="flex-1" variant="outline" size="sm" disabled={busy || live.offline || live.restarting} onclick={() => (ask = 'restart')}>Restart</Button>
 	</div>
 </div>
-<Confirm bind:open={() => ask === 'stop', (o) => { if (!o) ask = ''; }} title="Stop TurboClaw?" text="{interrupts}Agents, Telegram bots and jobs stop until you press Start. This page keeps working." action="Stop" onconfirm={() => set('stop')} />
+<Confirm bind:open={() => ask === 'stop', (o) => { if (!o) ask = ''; }} title="Stop TurboClaw?" text="{interrupts}Agents, Telegram bots and schedules stop until you press Start. This page keeps working." action="Stop" onconfirm={() => set('stop')} />
 <Confirm bind:open={() => ask === 'restart', (o) => { if (!o) ask = ''; }} title="Restart TurboClaw?" text="{interrupts}It takes up to half a minute, and this page reconnects by itself." action="Restart" onconfirm={restart} />

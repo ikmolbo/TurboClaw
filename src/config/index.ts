@@ -139,6 +139,19 @@ export const ConfigSchema = z
     default_model: z.string().optional(),
     /** Time zone for job schedules. */
     timezone: z.string().refine(isTimezone, { message: "is not a known time zone" }).default("UTC"),
+    /** What agents may use. See src/lib/limits.ts, which has the defaults. */
+    limits: z
+      .object({
+        session_cost: z.number().positive(),
+        session_minutes: z.number().positive(),
+        agent_daily_cost: z.number().positive(),
+        daily_cost: z.number().positive(),
+        agent_daily_sessions: z.number().int().positive(),
+        goal_daily_wakes: z.number().int().positive(),
+      })
+      .partial()
+      .strict()
+      .optional(),
     /** How long activity is kept. */
     history_days: z.number().int().min(1).default(90),
     dashboard: z

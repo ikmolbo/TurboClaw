@@ -25,6 +25,8 @@ export interface Run {
   reply: string;
   error?: string;
   usage?: Usage;
+  /** Dollars, at API prices. Worked out from the usage when missing. */
+  cost?: number;
 }
 
 /** A job whose check ran and didn't start the job. */

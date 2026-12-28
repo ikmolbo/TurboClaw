@@ -125,7 +125,7 @@ export function runOpenCode(run: HarnessRun): StreamingHandle {
   });
 
   const messages = new Messages(callbacks.onChunk);
-  return runConversation({ name: "OpenCode", args: [run.program, "acp"], cwd, env }, callbacks, messages, (rpc) => {
+  return runConversation({ name: "OpenCode", args: [run.program, "acp"], cwd, env, maxCost: run.maxCost }, callbacks, messages, (rpc) => {
     let session: string | undefined;
     let isPrompted = false;
     let promptedAt = 0;

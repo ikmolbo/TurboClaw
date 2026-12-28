@@ -12,6 +12,7 @@ export function day(at: number): string {
 }
 /** A day written as YYYY-MM-DD, as "Mon 22 Dec". */
 export const dayName = (d: string) => new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(`${d}T12:00:00Z`)).replace(',', '');
+export const money = (n: number) => `$${n.toFixed(2).replace(/\.00$/, '')}`;
 /** How far through a goal is, such as "Day 12 of 31". */
 export function progress(g: { start: string; due: string | null }): string {
 	const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);

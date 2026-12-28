@@ -19,7 +19,7 @@
 	type Link = { title: string; url: string };
 	const agents = $derived(live.state!.agents.map((a): Link => ({ title: a.name, url: resolve('/[id]', { id: a.id }) })));
 	const nav = $derived([
-		{ title: 'Overview', items: [{ title: 'Home', url: resolve('/').replace(/\/$/, '') }, { title: 'Activity', url: resolve('/activity') }, { title: 'Goals', url: resolve('/goals') }, { title: 'Jobs', url: resolve('/jobs') }] },
+		{ title: 'Overview', items: [{ title: 'Home', url: resolve('/').replace(/\/$/, '') }, { title: 'Activity', url: resolve('/activity') }, { title: 'Goals', url: resolve('/goals') }, { title: 'Tasks', url: resolve('/tasks') }, { title: 'Schedules', url: resolve('/schedules') }] },
 		{ title: 'Agents', items: agents },
 		{ title: 'Set up', items: [{ title: 'Skills', url: resolve('/skills') }, { title: 'MCP servers', url: resolve('/mcp') }, { title: 'Memory', url: resolve('/memory') }, { title: 'Settings', url: resolve('/settings') }] }
 	]);
@@ -30,7 +30,7 @@
 			{ title: 'Agents', items: agents },
 			{ title: 'Skills', items: live.state!.skills.filter((s) => !s.hidden).map((s): Link => ({ title: s.name, url: resolve('/skills/[id]', { id: s.name }) })) },
 			{ title: 'Goals', items: live.state!.goals.map((g): Link => ({ title: g.title, url: resolve('/goals/[id]', { id: String(g.id) }) })) },
-			{ title: 'Jobs', items: live.state!.jobs.map((j): Link => ({ title: j.name, url: resolve('/jobs') })) }
+			{ title: 'Schedules', items: live.state!.jobs.map((j): Link => ({ title: j.name, url: resolve('/schedules') })) }
 		].map((g) => ({ ...g, items: g.items.filter((i) => has(i.title)) })).filter((g) => g.items.length);
 	});
 	const groups = $derived(search.trim() ? found : nav);

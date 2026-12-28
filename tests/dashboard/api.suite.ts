@@ -586,6 +586,23 @@ test("undo refuses when something newer would be lost", async () => {
   expect(reloads).toBeGreaterThan(1);
 });
 
+test("limits can be changed, and only what differs from the default is written", async () => {
+  const s = await state();
+  expect(s.settings.limits).toMatchObject({ session_cost: 5, daily_cost: 40 });
+  const save = async (limits: object) => (await call("PUT", "settings", { ...s.settings, timezone: s.timezone, limits: { ...s.settings.limits, ...limits } })).status;
+  expect(await save({})).toBe(200);
+  expect(read(configPath)).not.toContain("limits");
+  for (const bad of [{ daily_cost: 0 }, { daily_cost: "lots" }, { goal_daily_wakes: 1.5 }]) expect(await save(bad)).toBe(400);
+  expect(await save({ daily_cost: 12.5 })).toBe(200);
+  expect(read(configPath)).toMatch(/limits:\n  daily_cost: 12.5\n/);
+  expect((await state()).settings.limits).toMatchObject({ session_cost: 5, daily_cost: 12.5 });
+
+  history.start({ agentId: "sam", source: "job", request: "x" }).end({ status: "ok", cost: 13 });
+  const after = await state();
+  expect(after.used).toEqual({ total: 13, agents: { sam: 13 } });
+  expect(after.problems[0]).toMatchObject({ title: "Your agents have reached today’s limit", page: "settings" });
+});
+
 describe("goals", () => {
   test("are shown, with what needs an answer", async () => {
     expect((await state()).goals).toEqual([]);
@@ -633,7 +650,7 @@ describe("goals", () => {
     expect(s.tasks).toEqual([{ id: 1, title: "Ring the printer", agent: "sam", from: null, status: "todo", due: null, said: "", link: null }]);
     goals.waitTask("sam", 1, "What's the number?");
     s = await state();
-    expect(s.problems[0]).toMatchObject({ title: "Sam is waiting for an answer", why: "Ring the printer: What's the number?", page: "goals" });
+    expect(s.problems[0]).toMatchObject({ title: "Sam is waiting for an answer", why: "Ring the printer: What's the number?", page: "tasks" });
     expect((await call("POST", "goal-tasks/1/answer", { answer: "0113" })).status).toBe(200);
     expect((await call("DELETE", "goal-tasks/1")).status).toBe(200);
     expect((await state()).tasks[0].status).toBe("dropped");

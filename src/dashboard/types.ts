@@ -21,6 +21,8 @@ export interface State {
   jobs: Job[];
   goals: Goal[];
   tasks: SingleTask[];
+  /** What agents have used today, in dollars at API prices. */
+  used: { total: number; agents: Record<string, number> };
   recent: RunSummary[];
   /** Changes whenever something new is added to the activity record. */
   activity: string;
@@ -240,14 +242,24 @@ export interface Problem {
   id: string;
   title: string;
   why: string;
-  page: "agent" | "goals" | "jobs" | "mcp" | "skills" | "settings";
+  page: "agent" | "goals" | "tasks" | "jobs" | "mcp" | "skills" | "settings";
   /** Which agent, job or server it is about. */
   about?: string;
   /** It already happened, so it can be marked as seen. */
   past: boolean;
 }
 
+export interface Limits {
+  session_cost: number;
+  session_minutes: number;
+  agent_daily_cost: number;
+  daily_cost: number;
+  agent_daily_sessions: number;
+  goal_daily_wakes: number;
+}
+
 export interface Settings {
+  limits: Limits;
   defaultModel: string;
   historyDays: number;
   voice: { enabled: boolean; provider: string; model: string };
@@ -267,6 +279,8 @@ export interface Models {
 }
 
 export interface SettingsInput {
+  /** Left as they are when missing. */
+  limits?: Limits;
   defaultModel: string;
   timezone: string;
   historyDays: number;

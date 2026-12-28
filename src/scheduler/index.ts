@@ -143,6 +143,12 @@ export function getNextRunTime(cronExpr: string, from: Date = new Date(), timezo
   return next;
 }
 
+/** The fewest minutes between two of a schedule's next runs. */
+export function shortestGap(cronExpr: string, timezone = "UTC"): number {
+  const runs = new Cron(cronExpr, { timezone }).nextRuns(30);
+  return Math.min(Infinity, ...runs.slice(1).map((run, i) => (run.getTime() - runs[i]!.getTime()) / 60_000));
+}
+
 // ============================================================================
 // FILE I/O
 // ============================================================================
@@ -347,6 +353,44 @@ export async function runTask(
 // ============================================================================
 // TICK — process all due tasks non-blocking
 // ============================================================================
+
+/** After longer than this, it isn't what was wanted any more. */
+const CATCH_UP_MS = 12 * 3_600_000;
+
+/**
+ * Run what should have run since a moment ago but didn't, because TurboClaw was
+ * restarting or the machine was off. Each runs once, however often it was missed.
+ */
+export async function catchUp(
+  tasksDir: string,
+  queueDir: string,
+  since: Date,
+  now: Date = new Date(),
+  envVars?: Record<string, string>,
+  options: { timezone?: string; history?: History } = {}
+): Promise<string[]> {
+  const from = new Date(Math.max(since.getTime(), now.getTime() - CATCH_UP_MS));
+  // This minute's are run as usual
+  const until = Math.floor(now.getTime() / 60_000) * 60_000;
+  const { tasks } = await loadTaskFiles(tasksDir);
+  const caught: string[] = [];
+  for (const { filename, task } of tasks) {
+    if (!task.enabled) continue;
+    let due: Date;
+    try {
+      due = getNextRunTime(task.schedule, from, options.timezone);
+    } catch {
+      continue; // It never runs, which the dashboard says
+    }
+    if (due.getTime() >= until || (task.lastRun && new Date(task.lastRun) >= due)) continue;
+    task.lastRun = now.toISOString();
+    await saveTask(filename, task);
+    caught.push(task.name);
+    logger.info("Running what was missed", { name: task.name, due: due.toISOString() });
+    runTask({ filename, task }, { queueDir, envVars, history: options.history }).catch((err) => logger.error("Task threw exception", { name: task.name, error: err }));
+  }
+  return caught;
+}
 
 export async function processTasksNonBlocking(
   tasksDir: string,

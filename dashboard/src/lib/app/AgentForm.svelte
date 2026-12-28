@@ -236,7 +236,7 @@
 	<AlertDialog.Content>
 		<AlertDialog.Header>
 			<AlertDialog.Title>Delete {agent?.name}?</AlertDialog.Title>
-			<AlertDialog.Description>It will stop answering, and its jobs will be paused. Shared skills aren’t affected.</AlertDialog.Description>
+			<AlertDialog.Description>It will stop answering, and its schedules will be paused. Shared skills aren’t affected.</AlertDialog.Description>
 		</AlertDialog.Header>
 		<div class="flex items-center gap-2"><Checkbox id="folder-too" bind:checked={folderToo} /><Label for="folder-too">Also delete its folder and memories</Label></div>
 		<AlertDialog.Footer>

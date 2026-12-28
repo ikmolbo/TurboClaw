@@ -121,6 +121,7 @@ mock.module("../../src/scheduler/index", () => ({
     lastProcessTasksArgs = [tasksDir, queueDir, now];
     return { executed: 0, skipped: 0, errors: 0 };
   }),
+  catchUp: mock(async () => []),
 }));
 
 // ============================================================================
@@ -376,6 +377,39 @@ describe("handleMessage() — routing to correct agent", () => {
     await work(`goal-${id}`);
     expect(goals.entries(id, ["auto"])[0]!.text).toContain("It said: Hello from agent");
     expect(lastStreamingOptions?.goals).toBe(goals);
+    goals.close();
+  });
+
+  test("stops a session that goes on too long, but not one a person is waiting for", async () => {
+    const config = { ...makeInternalConfig("agent1"), limits: { session_minutes: 0.001 } } as any;
+    /** Goes on until it's cancelled, or for a while. */
+    const endless = (_dir: string, _message: string, callbacks: any) => {
+      const timer = setTimeout(() => callbacks.onComplete({ success: true, output: "Finished", exitCode: 0 }), 400);
+      return { cancel: mock(() => { clearTimeout(timer); callbacks.onComplete({ success: false, output: "Half", error: "Claude was stopped", exitCode: 1 }); }) };
+    };
+    const ended: any[] = [];
+    const history = { start: () => ({ step: () => {}, end: (r: any) => ended.push(r) }) } as any;
+    for (const [channel, sender] of [["internal", "scheduler"], ["telegram", "Someone"]]) {
+      executePromptStreamingMock.mockImplementationOnce(endless as any);
+      await handleMessage(makeIncomingMessage({ agentId: "agent1", channel, sender, senderId: "5" }), config, { queueDir: tmpDir, history });
+    }
+    expect(ended.map((r) => [r.status, r.error])).toEqual([["failed", expect.stringContaining("It was stopped after 0.001 minutes")], ["ok", undefined]]);
+  });
+
+  test("waits when the provider's usage limit is reached, and doesn't count it as a try", async () => {
+    const { Goals, goalsFile } = await import("../../src/lib/goals");
+    const goals = new Goals(goalsFile(tmpDir));
+    const { id, goal_id } = goals.addSingle("chief", "agent1", { title: "Work" });
+    const later: any[] = [];
+    executePromptStreamingMock.mockImplementationOnce(((_d: string, _m: string, callbacks: any) => {
+      setImmediate(() => callbacks.onComplete({ success: false, output: "You've hit your session limit · resets 3pm", error: "Claude execution failed", exitCode: 1 }));
+      return fakeHandle;
+    }) as any);
+    const message = makeIncomingMessage({ agentId: "agent1", channel: "internal", sender: "scheduler", jobId: `goal-${goal_id}` });
+    await handleMessage(message, makeInternalConfig("agent1"), { queueDir: tmpDir, goals, onUsageLimit: (m) => later.push(m) });
+    expect(later).toEqual([message]);
+    expect(goals.task(id).strikes).toBe(0);
+    expect(goals.entries(goal_id, ["auto"])).toEqual([]);
     goals.close();
   });
 
@@ -1110,9 +1144,9 @@ describe("handleMessage() — failure replies", () => {
 
   test("keeps Claude's own output when it fails with output", async () => {
     const calls = await runWith((cb) =>
-      cb.onComplete({ success: false, output: "Usage limit reached", error: "x", exitCode: 1 })
+      cb.onComplete({ success: false, output: "The model is overloaded", error: "x", exitCode: 1 })
     );
-    expect(calls).toEqual(["Usage limit reached"]);
+    expect(calls).toEqual(["The model is overloaded"]);
   });
 
   test("tells the user when Claude cannot be started", async () => {

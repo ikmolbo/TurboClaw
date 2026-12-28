@@ -110,6 +110,24 @@ test("a single job goes to another agent, and its result comes back", async () =
   expect((await turboclaw(["task", "add", "Something"], "roger")).err).toContain("--for");
 }, 30_000);
 
+test("agents aren't woken for the same thing for ever", async () => {
+  const incoming = path.join(home, ".turboclaw", "queue", "incoming");
+  fs.appendFileSync(path.join(home, ".turboclaw", "config.yaml"), "limits:\n  goal_daily_wakes: 2\n");
+  await turboclaw(["goal", "add", "Grow"], "roger");
+  await turboclaw(["goal", "start", "G1"], "roger");
+  const work = async () => {
+    const { out } = await turboclaw(["goal", "work", "G1"]);
+    for (const f of fs.readdirSync(incoming)) fs.rmSync(path.join(incoming, f));
+    return out;
+  };
+  expect([await work(), await work(), await work()]).toEqual(["Woke roger.\n", "Woke roger.\n", expect.stringContaining("Nobody")]);
+  expect((await turboclaw(["goal", "show", "G1"])).out).toContain("woken 2 times for this today, which is the limit");
+  expect((await turboclaw(["goal", "wake", "G1", "*/10 * * * *"], "roger")).err).toContain("too often");
+  const every = (cron: string, ...more: string[]) => turboclaw(["schedule", "add", "--name", "Poll", "--cron", cron, "--action", "agent-message", "--agent", "roger", "--message", "x", ...more], "roger");
+  expect((await every("* * * * *")).err).toContain("more than twice an hour");
+  expect((await every("* * * * *", "--condition", "false")).code).toBe(0);
+}, 30_000);
+
 test("agents can read each other's roles", async () => {
   fs.mkdirSync(path.join(home, "sam"));
   fs.writeFileSync(path.join(home, "sam", "ROLE.md"), "# Role\n<!-- An example -->\n");

@@ -342,7 +342,7 @@ describe("executor — executePrompt()", () => {
         return proc;
       });
       await executePrompt(WORK_DIR, message, { agentId: "sam", sessionId: "s1", isNewSession: true, ...extra });
-      return lastSpawnArgs.at(-1);
+      return lastSpawnArgs[lastSpawnArgs.indexOf("-p") + 1];
     };
     expect(await sent("hello")).toBe("<goals>G1</goals>\n\nhello");
     expect(asked).toEqual(["sam s1"]);
