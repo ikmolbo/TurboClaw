@@ -126,8 +126,8 @@
 			<Field.FieldGroup class="max-w-xl">
 				<Field.Field><Field.FieldLabel for="name">Name</Field.FieldLabel><Input id="name" bind:value={draft.name} /></Field.Field>
 				<Field.Field><Field.FieldLabel for="about">What it’s for</Field.FieldLabel><Input id="about" bind:value={draft.about} /></Field.Field>
-				<Field.Field><Field.FieldLabel for="model">Model</Field.FieldLabel><Pick id="model" bind:value={draft.model} options={models} /></Field.Field>
 				<Field.Field><Field.FieldLabel for="provider">Provider</Field.FieldLabel><Pick id="provider" bind:value={draft.provider} options={s.settings.providers.map((p) => p.name)} /></Field.Field>
+				<Field.Field><Field.FieldLabel for="model">Model</Field.FieldLabel><Pick id="model" bind:value={draft.model} options={models} /></Field.Field>
 				<Field.Field>
 					<Field.FieldLabel for="memory">Memory</Field.FieldLabel>
 					<Pick id="memory" bind:value={draft.memory} options={[{ value: 'own', label: 'Its own' }, { value: 'shared', label: 'Shared with other agents' }]} />
