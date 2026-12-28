@@ -352,7 +352,7 @@ describe("executor — executePrompt()", () => {
   // -------------------------------------------------------------------------
   test("executor module does not import rate-limiter or circuit-breaker", async () => {
     // Read the source and verify banned imports are absent.
-    const src = await Bun.file(new URL("../src/agents/executor.ts", import.meta.url).pathname).text();
+    const src = await Bun.file(new URL("../src/agents/executor.ts", import.meta.url)).text();
     expect(src).not.toContain("rate-limiter");
     expect(src).not.toContain("circuit-breaker");
     expect(src).not.toContain("createClaudeRateLimiter");

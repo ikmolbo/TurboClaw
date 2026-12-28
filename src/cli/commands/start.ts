@@ -25,6 +25,24 @@ function tmuxSessionExists(name: string): boolean {
   }
 }
 
+/**
+ * Start a fresh copy after a restart from the dashboard, so it also picks up a
+ * new version of the code.
+ */
+async function startAgain(): Promise<never> {
+  if (process.env.TMUX_PANE) {
+    // Replaces this process, in the same tmux window
+    Bun.spawnSync(["tmux", "respawn-pane", "-k", "-t", process.env.TMUX_PANE, "turboclaw", "start", "--foreground"]);
+  } else if (process.env.INVOCATION_ID && !process.stdout.isTTY) {
+    // Run by systemd, which starts it again. An error code covers Restart=on-failure too.
+    process.exit(75);
+  }
+  const next = Bun.spawn([process.execPath, ...process.argv.slice(1)], { stdio: ["inherit", "inherit", "inherit"] });
+  process.on("SIGTERM", () => next.kill("SIGTERM"));
+  process.on("SIGINT", () => {}); // Ctrl+C already reaches it
+  process.exit(await next.exited);
+}
+
 export async function startCommand(args: string[] = []): Promise<void> {
   const foreground = args.includes("--foreground");
 
@@ -32,7 +50,7 @@ export async function startCommand(args: string[] = []): Promise<void> {
     // Foreground mode — run daemon directly (used inside tmux session)
     console.log("Starting TurboClaw daemon...");
     console.log("Press Ctrl+C to stop.");
-    await runDaemon();
+    if ((await runDaemon()) === "restart") await startAgain();
     return;
   }
 

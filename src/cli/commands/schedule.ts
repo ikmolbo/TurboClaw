@@ -30,7 +30,7 @@ function parseFlags(args: string[]): Record<string, string> {
 /**
  * List all scheduled tasks
  */
-export async function listSchedules(tasksDir: string = DEFAULT_TASKS_DIR): Promise<() => void> {
+export async function listSchedules(tasksDir: string = DEFAULT_TASKS_DIR, timezone = "UTC"): Promise<() => void> {
   if (!fs.existsSync(tasksDir)) {
     console.log("  No tasks directory found. Run 'turboclaw schedule add' to create one.");
     return noop;
@@ -60,7 +60,7 @@ export async function listSchedules(tasksDir: string = DEFAULT_TASKS_DIR): Promi
         let nextRun = "N/A";
         if (task.enabled) {
           try {
-            const next = getNextRunTime(task.schedule);
+            const next = getNextRunTime(task.schedule, new Date(), timezone);
             nextRun = next.toLocaleString();
           } catch (error) {
             nextRun = "Invalid schedule";

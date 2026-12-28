@@ -4,6 +4,8 @@ import { join } from "path";
 import os from "os";
 import { format } from "date-fns";
 import type { Config } from "../config";
+import { mcpArgs } from "../lib/mcp";
+import type { Usage } from "../lib/history";
 
 const logger = createLogger("executor");
 
@@ -12,6 +14,8 @@ export interface ExecutionResult {
   output?: string;
   error?: string;
   exitCode?: number;
+  /** Tokens used. Only known for streaming runs. */
+  usage?: Usage;
 }
 
 /**
@@ -158,6 +162,10 @@ function buildSpawnParams(
     }
   }
 
+  if (options.config && options.agentId) {
+    args.push(...mcpArgs(options.config, options.agentId));
+  }
+
   args.push("--append-system-prompt", buildSystemContext(options.agentId));
   args.push("-p", message);
 
@@ -246,9 +254,13 @@ export interface ToolUseEvent {
   input: Record<string, any>;
 }
 
+/** How each of the agent's MCP servers fared when Claude started. */
+export type McpStatuses = { name: string; status: string }[];
+
 export interface StreamingCallbacks {
   onChunk: (chunk: string) => void;
   onToolUse?: (tool: ToolUseEvent) => void;
+  onMcpStatus?: (servers: McpStatuses) => void;
   onComplete: (result: ExecutionResult) => void;
   onError: (error: Error) => void;
 }
@@ -260,65 +272,25 @@ export interface StreamingHandle {
   cancel: () => void;
 }
 
-/**
- * Parse a stream-json line and extract text content if present.
- * Returns the text delta string, or null if this event has no text.
- */
-function extractStreamText(line: string): string | null {
+/** One line of stream-json output, or null if it isn't JSON. */
+function parseEvent(line: string): any {
   if (!line.trim()) return null;
   try {
-    const event = JSON.parse(line);
-
-    // Token-level streaming via --include-partial-messages
-    if (
-      event.type === "stream_event" &&
-      event.event?.type === "content_block_delta" &&
-      event.event?.delta?.type === "text_delta" &&
-      event.event.delta.text
-    ) {
-      return event.event.delta.text;
-    }
-
-    return null;
+    return JSON.parse(line);
   } catch {
     return null;
   }
 }
 
-/**
- * Parse a stream-json line and extract a tool_use event if present.
- */
-function extractToolUse(line: string): ToolUseEvent | null {
-  if (!line.trim()) return null;
-  try {
-    const event = JSON.parse(line);
-    if (event.type === "assistant" && Array.isArray(event.message?.content)) {
-      for (const block of event.message.content) {
-        if (block.type === "tool_use" && block.name) {
-          return { name: block.name, input: block.input ?? {} };
-        }
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Extract the final result text from a stream-json result event.
- */
-function extractResultText(line: string): string | null {
-  if (!line.trim()) return null;
-  try {
-    const event = JSON.parse(line);
-    if (event.type === "result" && typeof event.result === "string") {
-      return event.result;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+function readUsage(usage: any): Usage | undefined {
+  if (!usage || typeof usage !== "object") return undefined;
+  const n = (v: unknown) => (typeof v === "number" ? v : 0);
+  return {
+    input: n(usage.input_tokens),
+    output: n(usage.output_tokens),
+    cacheWrite: n(usage.cache_creation_input_tokens),
+    cacheRead: n(usage.cache_read_input_tokens),
+  };
 }
 
 /**
@@ -347,6 +319,32 @@ export function executePromptStreaming(
   let textFromChunks = "";
   let errorOutput = "";
   let lineBuffer = "";
+  let usage: Usage | undefined;
+
+  const handleLine = (line: string) => {
+    const event = parseEvent(line);
+    if (!event) return;
+
+    // Token-level streaming via --include-partial-messages
+    if (event.type === "stream_event") {
+      const delta = event.event?.type === "content_block_delta" ? event.event.delta : undefined;
+      if (delta?.type === "text_delta" && delta.text) {
+        textFromChunks += delta.text;
+        callbacks.onChunk(delta.text);
+      }
+    } else if (event.type === "assistant" && Array.isArray(event.message?.content)) {
+      for (const block of event.message.content) {
+        if (block.type === "tool_use" && block.name) {
+          callbacks.onToolUse?.({ name: block.name, input: block.input ?? {} });
+        }
+      }
+    } else if (event.type === "system" && event.subtype === "init" && Array.isArray(event.mcp_servers)) {
+      callbacks.onMcpStatus?.(event.mcp_servers);
+    } else if (event.type === "result") {
+      if (typeof event.result === "string") resultText = event.result;
+      usage = readUsage(event.usage);
+    }
+  };
 
   const childProcess = spawn(claudePath, args, {
     cwd: workingDirectory,
@@ -359,30 +357,7 @@ export function executePromptStreaming(
     const lines = lineBuffer.split("\n");
     lineBuffer = lines.pop() ?? ""; // Keep incomplete last line in buffer
 
-    for (const line of lines) {
-      // Check for text deltas (token streaming)
-      const text = extractStreamText(line);
-      if (text) {
-        textFromChunks += text;
-        callbacks.onChunk(text);
-        continue;
-      }
-
-      // Check for tool use events
-      if (callbacks.onToolUse) {
-        const tool = extractToolUse(line);
-        if (tool) {
-          callbacks.onToolUse(tool);
-          continue;
-        }
-      }
-
-      // Check for final result
-      const result = extractResultText(line);
-      if (result !== null) {
-        resultText = result;
-      }
-    }
+    for (const line of lines) handleLine(line);
   });
 
   childProcess.stderr?.on("data", (data: Buffer) => {
@@ -396,17 +371,7 @@ export function executePromptStreaming(
 
   childProcess.on("close", (exitCode: number | null) => {
     // Process any remaining data in the line buffer
-    if (lineBuffer.trim()) {
-      const result = extractResultText(lineBuffer);
-      if (result !== null) {
-        resultText = result;
-      }
-      const text = extractStreamText(lineBuffer);
-      if (text) {
-        textFromChunks += text;
-        callbacks.onChunk(text);
-      }
-    }
+    handleLine(lineBuffer);
 
     const code = exitCode ?? 0;
     // Prefer the result event text, fall back to accumulated chunks
@@ -417,6 +382,7 @@ export function executePromptStreaming(
         success: true,
         output: output.trim(),
         exitCode: code,
+        usage,
       });
     } else {
       callbacks.onComplete({
@@ -424,6 +390,7 @@ export function executePromptStreaming(
         error: errorOutput || "Claude execution failed",
         output: output.trim(),
         exitCode: code,
+        usage,
       });
     }
   });

@@ -10,6 +10,7 @@ import {
   writeFileSync,
   mkdirSync,
   symlinkSync,
+  renameSync,
 } from "fs";
 import { join, dirname, extname, relative } from "path";
 import { fileURLToPath } from "url";
@@ -52,6 +53,12 @@ function replaceTemplateVariables(content: string, variables: TemplateVariables)
   return result;
 }
 
+/** The text of one template, filled in. Null if there is no such template. */
+export function fillTemplate(name: string, variables: TemplateVariables): string | null {
+  const file = join(TEMPLATES_DIR, name);
+  return existsSync(file) ? replaceTemplateVariables(readFileSync(file, "utf-8"), variables) : null;
+}
+
 /**
  * Copy template files to agent workspace
  * Discovers and copies all .md files from templates directory
@@ -82,7 +89,11 @@ export function copyTemplatesToAgent(workspaceDir: string, variables: TemplateVa
       // All .md files go in workspace root
       const destPath = join(workspaceDir, templateFile);
 
-      if (!existsSync(destPath)) {
+      // Claude Code ignores AGENTS.md when there is a CLAUDE.md, so an agent that
+      // still has its old CLAUDE.md keeps that file and doesn't get a blank second one.
+      const hasOldName = templateFile === "AGENTS.md" && existsSync(join(workspaceDir, "CLAUDE.md"));
+
+      if (!existsSync(destPath) && !hasOldName) {
         // Read template, perform variable substitution, write to destination
         const templateContent = readFileSync(sourcePath, "utf-8");
         const processedContent = replaceTemplateVariables(templateContent, variables);
@@ -156,4 +167,26 @@ export function setupAgentWorkspace(agentWorkspaceDir: string, skillsSourceDir: 
       copyFileSync(skillFile, join(skillsDestDir, entry.name));
     }
   }
+}
+
+/**
+ * The agent's instructions file: AGENTS.md, or CLAUDE.md for an agent that
+ * hasn't been moved to the new name yet.
+ */
+export function instructionsPath(workspaceDir: string): string {
+  const old = join(workspaceDir, "CLAUDE.md");
+  return existsSync(old) ? old : join(workspaceDir, "AGENTS.md");
+}
+
+/**
+ * Rename an agent's CLAUDE.md to AGENTS.md. Does nothing if there is no
+ * CLAUDE.md, and refuses if both exist, since one of them would be lost.
+ */
+export function renameInstructions(workspaceDir: string): boolean {
+  const from = join(workspaceDir, "CLAUDE.md");
+  const to = join(workspaceDir, "AGENTS.md");
+  if (!existsSync(from)) return false;
+  if (existsSync(to)) throw new Error(`Both CLAUDE.md and AGENTS.md exist in ${workspaceDir}. Keep one of them.`);
+  renameSync(from, to);
+  return true;
 }

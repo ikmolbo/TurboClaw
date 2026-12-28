@@ -5,7 +5,7 @@ import { extname, join } from "path";
 import * as os from "os";
 
 // Model shorthand mapping
-const MODEL_SHORTHANDS: Record<string, string> = {
+export const MODEL_SHORTHANDS: Record<string, string> = {
   opus: "claude-opus-5-6",
   sonnet: "claude-sonnet-5-6",
   haiku: "claude-haiku-5-5",
@@ -44,6 +44,33 @@ export function expandModelShorthand(model: string): string {
 }
 
 // Zod Schema for Configuration
+const McpServerSchema = z
+  .object({
+    about: z.string().optional(),
+    /** Program to run, for a server that runs on this machine. */
+    command: z.string().optional(),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
+    /** Web address, for a remote server. */
+    url: z.string().optional(),
+    type: z.enum(["http", "sse"]).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+  })
+  .refine((s) => Boolean(s.command) !== Boolean(s.url), {
+    message: "needs either a command or a url",
+  });
+
+export type McpServerConfig = z.infer<typeof McpServerSchema>;
+
+function isTimezone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const ConfigSchema = z
   .object({
     workspace: z.object({
@@ -74,6 +101,7 @@ export const ConfigSchema = z
         z.string(),
         z.object({
           name: z.string(),
+          about: z.string().optional(),
           provider: z.string(),
           model: z.string(),
           working_directory: z.string(),
@@ -85,6 +113,8 @@ export const ConfigSchema = z
             })
             .optional(),
           memory_mode: z.enum(["shared", "isolated"]).optional(),
+          /** Names from mcp_servers. When set, the agent gets these and no others. */
+          mcp_servers: z.array(z.string()).optional(),
           telegram: z
             .object({
               bot_token: z.string(),
@@ -95,6 +125,27 @@ export const ConfigSchema = z
       .nullable()
       .optional()
       .transform((val) => val ?? {}),
+    /** MCP servers agents can be given. Each agent lists the ones it uses. */
+    mcp_servers: z
+      .record(z.string(), McpServerSchema)
+      .nullable()
+      .optional()
+      .transform((val) => val ?? {}),
+    /** Model picked for new agents in the dashboard. */
+    default_model: z.string().optional(),
+    /** Time zone for job schedules. */
+    timezone: z.string().refine(isTimezone, { message: "is not a known time zone" }).default("UTC"),
+    /** How long activity is kept. */
+    history_days: z.number().int().min(1).default(90),
+    dashboard: z
+      .object({
+        enabled: z.boolean().default(false),
+        port: z.number().int().min(1).max(65535).default(4280),
+        host: z.string().default("127.0.0.1"),
+        /** Web addresses the dashboard may be opened at, besides localhost. */
+        allowed_hosts: z.array(z.string()).default([]),
+      })
+      .optional(),
     transcription: z
       .object({
         enabled: z.boolean(),
@@ -151,9 +202,14 @@ export async function loadConfig(configPath: string): Promise<Config> {
     throw new Error(`Failed to read config file: ${configPath}`);
   }
 
-  // Parse based on file extension
+  return parseConfig(content, extname(configPath));
+}
+
+/**
+ * Parse and check the text of a config file, without reading it from disk.
+ */
+export function parseConfig(content: string, ext = ".yaml"): Config {
   let rawConfig: unknown;
-  const ext = extname(configPath);
 
   try {
     if (ext === ".yaml" || ext === ".yml") {

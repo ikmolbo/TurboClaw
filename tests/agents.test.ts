@@ -219,8 +219,8 @@ describe("Agent Management", () => {
         expect(content.length).toBeGreaterThan(0);
       }
 
-      // Verify CLAUDE.md was copied to .claude directory
-      const claudeMdPath = join(agentData.working_directory, "CLAUDE.md");
+      // Verify AGENTS.md was copied to the workspace
+      const claudeMdPath = join(agentData.working_directory, "AGENTS.md");
       expect(existsSync(claudeMdPath)).toBe(true);
       const claudeContent = readFileSync(claudeMdPath, "utf-8");
       expect(claudeContent.length).toBeGreaterThan(0);

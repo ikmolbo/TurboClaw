@@ -95,7 +95,7 @@ describe("copyTemplatesToAgent()", () => {
     // Write a fake template that uses the variable
     const fakeTemplatesDir = makeTmpDir();
     writeFileSync(
-      join(fakeTemplatesDir, "CLAUDE.md"),
+      join(fakeTemplatesDir, "AGENTS.md"),
       "Agent ID: {{agent_id}}",
       "utf-8"
     );

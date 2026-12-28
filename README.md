@@ -154,7 +154,7 @@ turboclaw agents show <id>         # Show agent details
 turboclaw agents remove <id>       # Remove agent
 ```
 
-The `add` wizard prompts for name, provider, model, memory mode, Telegram bot token, and skills. It then writes the config, scaffolds the working directory with default templates (`CLAUDE.md`, `HEARTBEAT.md`, `LEARNINGS.md`, `ONBOARDING.md`), installs bundled skills, and sets up the memory directory.
+The `add` wizard prompts for name, provider, model, memory mode, Telegram bot token, and skills. It then writes the config, scaffolds the working directory with default templates (`AGENTS.md`, `HEARTBEAT.md`, `LEARNINGS.md`, `ONBOARDING.md`), installs bundled skills, and sets up the memory directory.
 
 ## Memory
 

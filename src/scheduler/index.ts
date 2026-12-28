@@ -12,6 +12,7 @@ import fs from "fs";
 import path from "path";
 import { writeIncoming } from "../lib/queue";
 import { createLogger } from "../lib/logger";
+import type { History } from "../lib/history";
 
 const logger = createLogger("scheduler");
 
@@ -89,17 +90,18 @@ export function validateTask(
 }
 
 // ============================================================================
-// CRON SCHEDULING (croner-based, UTC timezone)
+// CRON SCHEDULING (croner-based)
 // ============================================================================
 
 export function shouldRunNow(
   cronExpr: string,
   lastRun: string | null | undefined,
-  now: Date = new Date()
+  now: Date = new Date(),
+  timezone = "UTC"
 ): boolean {
   try {
     if (!cronExpr) return false;
-    const job = new Cron(cronExpr, { timezone: "UTC" });
+    const job = new Cron(cronExpr, { timezone });
 
     // Get next run after just before the current minute starts
     const startOfCurrentMinute = new Date(now);
@@ -132,8 +134,8 @@ export function shouldRunNow(
   }
 }
 
-export function getNextRunTime(cronExpr: string, from: Date = new Date()): Date {
-  const job = new Cron(cronExpr, { timezone: "UTC" });
+export function getNextRunTime(cronExpr: string, from: Date = new Date(), timezone = "UTC"): Date {
+  const job = new Cron(cronExpr, { timezone });
   const next = job.nextRun(from);
   if (!next) throw new Error(`Could not compute next run time for: ${cronExpr}`);
   return next;
@@ -198,27 +200,54 @@ export async function saveTask(filepath: string, task: Task): Promise<void> {
 // EXECUTION
 // ============================================================================
 
+/** The id of a job is its file name without the ending. */
+export function taskId(filename: string): string {
+  return path.basename(filename).replace(/\.ya?ml$/, "");
+}
+
+/**
+ * Run a job's check.
+ *
+ * Exit 0 runs the job. Exit 1 means there is nothing to do, as with `test` and
+ * `grep`. Anything else (a missing command, a script that crashed) means the
+ * check itself is broken: the job is skipped too, but it is worth telling someone.
+ */
+export async function runCondition(
+  condition: string,
+  envVars: Record<string, string> = {},
+  timeoutMs?: number
+): Promise<{ result: "pass" | "quiet" | "broken"; output: string }> {
+  const proc = Bun.spawn(["sh", "-c", condition], {
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, ...envVars },
+    timeout: timeoutMs,
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  const output = (stderr.trim() || stdout.trim()).slice(-2000);
+  if (exitCode === 0) return { result: "pass", output: stdout.trim().slice(-2000) };
+  if (exitCode === 1) return { result: "quiet", output };
+  return { result: "broken", output: output || (proc.signalCode ? "It took too long and was stopped" : `It ended with code ${exitCode}`) };
+}
+
 export async function executeTask(
   task: Task,
   queueDir?: string,
-  envVars?: Record<string, string>
-): Promise<{ success: boolean; message?: string; error?: string; skipped?: boolean }> {
+  envVars?: Record<string, string>,
+  jobId?: string
+): Promise<{ success: boolean; message?: string; error?: string; skipped?: boolean; broken?: boolean }> {
   const { action } = task;
+  const job = jobId ? { jobId, jobName: task.name } : {};
 
   // Check condition gate first
   if (action.condition) {
-    const condEnv = envVars
-      ? { ...process.env, ...envVars }
-      : undefined;
-    const condProc = Bun.spawn(["sh", "-c", action.condition], {
-      stdout: "pipe",
-      stderr: "pipe",
-      env: condEnv,
-    });
-    const exitCode = await condProc.exited;
-    if (exitCode !== 0) {
-      return { success: false, error: "Condition not met", skipped: true };
-    }
+    const check = await runCondition(action.condition, envVars);
+    if (check.result === "quiet") return { success: false, error: "Condition not met", skipped: true };
+    if (check.result === "broken") return { success: false, error: check.output, skipped: true, broken: true };
   }
 
   switch (action.type) {
@@ -234,6 +263,7 @@ export async function executeTask(
           timestamp: Date.now(),
           messageId: `scheduler-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           sessionMode: action.session === "latest" ? "current" : "isolated",
+          ...job,
         },
         queueDir
       );
@@ -251,6 +281,7 @@ export async function executeTask(
           message: "🫀 Automated heartbeat check",
           timestamp: Date.now(),
           messageId: `heartbeat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          ...job,
         },
         queueDir
       );
@@ -267,9 +298,11 @@ export async function executeTask(
         stderr: "pipe",
         env,
       });
-      const exitCode = await proc.exited;
-      const stdout = await new Response(proc.stdout).text();
-      const stderr = await new Response(proc.stderr).text();
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
       if (exitCode !== 0) {
         return {
           success: false,
@@ -286,6 +319,50 @@ export async function executeTask(
 }
 
 // ============================================================================
+// RUNNING A JOB AND RECORDING WHAT HAPPENED
+// ============================================================================
+
+/**
+ * Run a job and add the outcome to the activity record. Only commands are
+ * recorded as runs here: a message to an agent is recorded when the agent
+ * picks it up.
+ */
+export async function runTask(
+  { filename, task }: TaskFile,
+  options: { queueDir?: string; envVars?: Record<string, string>; history?: History } = {}
+): Promise<Awaited<ReturnType<typeof executeTask>>> {
+  const { queueDir, envVars, history } = options;
+  const id = taskId(filename);
+  const about = { jobId: id, jobName: task.name, agentId: task.action.agent ?? "" };
+  const run = task.action.type === "command" && !task.action.condition
+    ? history?.start({ ...about, source: "job", request: task.action.command! })
+    : undefined;
+
+  let result: Awaited<ReturnType<typeof executeTask>>;
+  try {
+    result = await executeTask(task, queueDir, envVars, id);
+  } catch (err) {
+    result = { success: false, error: err instanceof Error ? err.message : String(err) };
+  }
+
+  if (result.skipped) {
+    history?.check({ ...about, result: result.broken ? "broken" : "quiet", error: result.broken ? result.error : undefined });
+    if (result.broken) logger.error("Task check is broken", { name: task.name, error: result.error });
+    else logger.debug("Task skipped (condition not met)", { name: task.name });
+    return result;
+  }
+
+  if (task.action.type === "command" || !result.success) {
+    // With a check in front, whether there is a run to record is only known now
+    const record = run ?? history?.start({ ...about, source: "job", request: task.action.command ?? task.action.message ?? "" });
+    record?.end({ status: result.success ? "ok" : "failed", reply: result.message, error: result.error });
+  }
+  if (result.success) logger.info("Task executed", { name: task.name, message: result.message });
+  else logger.error("Task failed", { name: task.name, error: result.error });
+  return result;
+}
+
+// ============================================================================
 // TICK — process all due tasks non-blocking
 // ============================================================================
 
@@ -293,7 +370,8 @@ export async function processTasksNonBlocking(
   tasksDir: string,
   queueDir: string,
   now: Date = new Date(),
-  envVars?: Record<string, string>
+  envVars?: Record<string, string>,
+  options: { timezone?: string; history?: History } = {}
 ): Promise<{ executed: number; skipped: number; errors: number }> {
   const result = { executed: 0, skipped: 0, errors: 0 };
 
@@ -308,7 +386,7 @@ export async function processTasksNonBlocking(
     }
 
     // Check if task should run now
-    if (!shouldRunNow(task.schedule, task.lastRun, now)) {
+    if (!shouldRunNow(task.schedule, task.lastRun, now, options.timezone)) {
       continue;
     }
 
@@ -319,20 +397,9 @@ export async function processTasksNonBlocking(
     result.executed++;
 
     // Fire in background (non-blocking)
-    (async () => {
-      try {
-        const taskResult = await executeTask(task, queueDir, envVars);
-        if (taskResult.skipped) {
-          logger.debug("Task skipped (condition not met)", { name: task.name });
-        } else if (taskResult.success) {
-          logger.info("Task executed", { name: task.name, message: taskResult.message });
-        } else {
-          logger.error("Task failed", { name: task.name, error: taskResult.error });
-        }
-      } catch (err) {
-        logger.error("Task threw exception", { name: task.name, error: err });
-      }
-    })();
+    runTask({ filename, task }, { queueDir, envVars, history: options.history }).catch((err) => {
+      logger.error("Task threw exception", { name: task.name, error: err });
+    });
   }
 
   return result;

@@ -552,15 +552,25 @@ export function getBotId(botToken: string): string {
 }
 
 /**
+ * A bot that isn't running yet. TELEGRAM_API_ROOT points it at a self-hosted
+ * Bot API server instead of Telegram's own.
+ */
+export function createBot(botToken: string): Bot {
+  const apiRoot = process.env.TELEGRAM_API_ROOT;
+  return new Bot(botToken, apiRoot ? { client: { apiRoot } } : undefined);
+}
+
+/**
  * Create and start a Telegram bot that uses whitelist-based access control.
  */
 export async function startTelegramBot(
   botToken: string,
   agentId?: string,
   transcriptionConfig?: TranscriptionConfig,
-  allowedUsers?: number[]
+  allowedUsers?: number[],
+  events?: { onStart?: (username: string) => void; onStop?: (error: unknown) => void }
 ): Promise<Bot> {
-  const bot = new Bot(botToken);
+  const bot = createBot(botToken);
 
   logger.info("Starting Telegram bot", {
     agentId: agentId || "global",
@@ -926,9 +936,11 @@ export async function startTelegramBot(
         username: botInfo.username,
         agentId: agentId || "global",
       });
+      events?.onStart?.(botInfo.username);
     },
   }).catch((error) => {
     logger.error(`Telegram bot failed (agent: ${agentId || "global"}) — check bot token`, error);
+    events?.onStop?.(error);
   });
 
   return bot;

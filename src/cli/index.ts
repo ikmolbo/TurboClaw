@@ -168,7 +168,10 @@ async function executeCommand(parsed: ParsedArgs) {
 
       if (!subcommand || subcommand === "list") {
         const { listSchedules } = await import("./commands/schedule");
-        await listSchedules(tasksDir);
+        const { loadConfig } = await import("../config/index");
+        const configPath = path.join(os.homedir(), ".turboclaw", "config.yaml");
+        const timezone = await loadConfig(configPath).then((c) => c.timezone, () => "UTC");
+        await listSchedules(tasksDir, timezone);
       } else if (subcommand === "add") {
         const { addSchedule } = await import("./commands/schedule");
         const { loadConfig } = await import("../config/index");
