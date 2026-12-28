@@ -13,6 +13,8 @@ plan, its tasks and what has been done. When a session starts, you are told wher
 each of your goals stands.
 
 Setting one up
+  First interview your person, one question at a time, waiting for each answer. The
+  turboclaw-goals skill says how. Skip it only if they tell you to decide for yourself.
   1. Work out the aim, how you'll know it's working, and a plan. The plan says how
      you'll get there and what a normal day looks like. It isn't a list of tasks.
        turboclaw goal add "Double sign-ups from search" --outcome "200 a week by the end of January" \\
