@@ -19,7 +19,7 @@
 	type Link = { title: string; url: string };
 	const agents = $derived(live.state!.agents.map((a): Link => ({ title: a.name, url: resolve('/agent/[id]', { id: a.id }) })));
 	const nav = $derived([
-		{ title: 'Overview', items: [{ title: 'Home', url: resolve('/') }, { title: 'Activity', url: resolve('/activity') }, { title: 'Jobs', url: resolve('/jobs') }] },
+		{ title: 'Overview', items: [{ title: 'Home', url: resolve('/').replace(/\/$/, '') }, { title: 'Activity', url: resolve('/activity') }, { title: 'Jobs', url: resolve('/jobs') }] },
 		{ title: 'Agents', items: agents },
 		{ title: 'Set up', items: [{ title: 'Skills', url: resolve('/skills') }, { title: 'MCP servers', url: resolve('/mcp') }, { title: 'Settings', url: resolve('/settings') }] }
 	]);

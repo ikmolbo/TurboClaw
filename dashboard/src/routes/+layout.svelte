@@ -1,6 +1,7 @@
 <script lang="ts">
 	import './layout.css';
 	import favicon from '#lib/assets/favicon.png';
+	import { afterNavigate, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { ModeWatcher, toggleMode } from 'mode-watcher';
@@ -19,6 +20,11 @@
 
 	let { children }: LayoutProps = $props();
 	onMount(keepFresh);
+	// SvelteKit always ends the front page's address with a slash. Show /agents, not /agents/
+	afterNavigate(() => {
+		const { pathname, search, hash } = location;
+		if (pathname === resolve('/') && pathname !== '/') replaceState(pathname.slice(0, -1) + search + hash, page.state);
+	});
 	const names: Record<string, string> = { '/': 'Home', '/activity': 'Activity', '/jobs': 'Jobs', '/agent': 'Agents', '/mcp': 'MCP servers', '/skills': 'Skills', '/settings': 'Settings' };
 	const id = $derived(page.params.id);
 	const parent = $derived(page.route.id === '/agent/[id]' ? { name: 'Agents', url: resolve('/agent') } : page.route.id === '/skills/[id]' ? { name: 'Skills', url: resolve('/skills') } : null);
