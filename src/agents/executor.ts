@@ -6,6 +6,7 @@ import { join } from "path";
 import os from "os";
 import { format } from "date-fns";
 import type { Config } from "../config";
+import { ensureFilesDir } from "../lib/files";
 import { mcpArgs } from "../lib/mcp";
 import type { Usage } from "../lib/history";
 import { DRAIN_MS } from "../lib/processes";
@@ -69,7 +70,7 @@ export function findClaudePath(): string {
 /**
  * Build a system context string with date, timezone, and OS info
  */
-function buildSystemContext(agentId?: string, folders: ExtraFolder[] = []): string {
+function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], filesDir?: string | null): string {
   // "Wednesday 18th February 2026"
   const dateStr = format(new Date(), "EEEE do MMMM yyyy");
 
@@ -88,6 +89,9 @@ function buildSystemContext(agentId?: string, folders: ExtraFolder[] = []): stri
   let context = `Today's date is ${dateStr}. Timezone: ${timezone}. System: ${platformName} ${release} (${arch}).`;
   if (agentId) {
     context += ` Your agent ID is: ${agentId}`;
+  }
+  if (filesDir) {
+    context += `\n\nAttachments people send you are saved in ${filesDir}. Keep other files you download or make there too, unless your instructions give them another place.`;
   }
   if (folders.length > 0) {
     context += "\n\nBesides your working directory, you can use these folders. If one has an AGENTS.md or CLAUDE.md, read it before working there.";
@@ -183,7 +187,7 @@ function buildSpawnParams(
 
   const folders = extraFolders(options);
   if (folders.length > 0) args.push("--add-dir", ...folders.map((f) => f.path));
-  args.push("--append-system-prompt", buildSystemContext(options.agentId, folders));
+  args.push("--append-system-prompt", buildSystemContext(options.agentId, folders, options.agentId ? ensureFilesDir(workingDirectory) : null));
   args.push("-p", message);
 
   return { claudePath, args, env };

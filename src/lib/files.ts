@@ -26,6 +26,25 @@ export function writeFileAtomic(filePath: string, content: string): void {
   fs.renameSync(tmp, target);
 }
 
+/**
+ * The files/ folder in an agent's workspace, for attachments and anything else
+ * that isn't notes or settings. Created if needed; null if that isn't possible.
+ */
+export function ensureFilesDir(workspace: string): string | null {
+  const dir = path.join(workspace, "files");
+  try {
+    if (!fs.existsSync(dir)) {
+      if (!fs.existsSync(workspace)) return null;
+      fs.mkdirSync(dir);
+      // Some workspaces are git repositories: keep these files out of them
+      fs.writeFileSync(path.join(dir, ".gitignore"), "*\n");
+    }
+    return fs.statSync(dir).isDirectory() ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
 export function hashText(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 16);
 }

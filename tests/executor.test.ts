@@ -331,6 +331,23 @@ describe("executor — executePrompt()", () => {
     expect(contextValue.toLowerCase()).toMatch(/system|macos|linux|windows/i);
   });
 
+  test("tells an agent about its files folder", async () => {
+    const fs = await import("fs");
+    const dir = fs.mkdtempSync("/tmp/executor-files-");
+    spawnMock.mockImplementationOnce((_cmd, args, options) => {
+      lastSpawnArgs = args;
+      const proc = makeFakeProc();
+      setImmediate(() => proc._triggerExit());
+      return proc;
+    });
+    try {
+      await executePrompt(dir, "hi", { agentId: "sam" });
+      expect(lastSpawnArgs[lastSpawnArgs.indexOf("--append-system-prompt") + 1]).toContain(`${dir}/files`);
+    } finally {
+      fs.rmSync(dir, { recursive: true });
+    }
+  });
+
   test("includes agent ID in --append-system-prompt when provided", async () => {
     spawnMock.mockImplementationOnce((_cmd, args, options) => {
       const proc = makeFakeProc();

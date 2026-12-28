@@ -13,6 +13,7 @@ import { Bot, type Context } from "grammy";
 import type { IncomingMessage, OutgoingMessage } from "../lib/queue";
 import * as queue from "../lib/queue";
 import { createLogger } from "../lib/logger";
+import { ensureFilesDir } from "../lib/files";
 import { transcribeAudio, type TranscriptionConfig } from "../lib/transcription";
 import path from "path";
 import os from "os";
@@ -144,6 +145,25 @@ export function createTelegramMessage(data: TelegramMessageData): IncomingMessag
 }
 
 /**
+ * The text the agent gets for a photo or document: the caption, if any, then
+ * where the file was saved, so Claude can open it.
+ */
+export function attachmentText(
+  kind: "Image" | "Document",
+  filePath: string | null,
+  caption?: string,
+  fileName?: string
+): string {
+  // The name comes from the sender, so keep it on one line and inside its quotes.
+  const name = fileName?.replace(/[\p{Cc}"\[\]]+/gu, " ").trim();
+  const label = name ? `${kind} "${name}"` : kind;
+  const note = filePath
+    ? `[${label} attached, saved at ${filePath}]`
+    : `[${label} attached, but it could not be downloaded from Telegram]`;
+  return caption ? `${caption}\n\n${note}` : note;
+}
+
+/**
  * Split a message into chunks that fit within Telegram's 4096-character limit.
  * Tries to split at newline boundaries first, then spaces, then hard-cuts.
  */
@@ -182,6 +202,23 @@ export function formatTelegramResponse(message: string, maxLength = 4096): strin
 }
 
 /**
+ * Where to save an agent's attachments: files/ in its workspace. Falls back to
+ * the shared folder if the agent or its workspace can't be found.
+ */
+export async function attachmentsDir(agentId?: string, configPath?: string): Promise<string> {
+  try {
+    const { loadConfig } = await import("../config");
+    const config = await loadConfig(configPath ?? path.join(os.homedir(), ".turboclaw", "config.yaml"));
+    const workspace = agentId ? config.agents?.[agentId]?.working_directory : undefined;
+    const dir = workspace ? ensureFilesDir(workspace) : null;
+    if (dir) return dir;
+  } catch (error) {
+    logger.error("Can't use the agent's files folder", error);
+  }
+  return FILES_DIR;
+}
+
+/**
  * Download a file from Telegram servers to local disk.
  * Returns the local file path or null on failure.
  */
@@ -189,11 +226,12 @@ async function downloadTelegramFile(
   bot: Bot,
   fileId: string,
   messageId: string,
-  type: string
+  type: string,
+  dir: string = FILES_DIR
 ): Promise<string | null> {
   try {
-    if (!fs.existsSync(FILES_DIR)) {
-      fs.mkdirSync(FILES_DIR, { recursive: true });
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
     }
 
     const file = await bot.api.getFile(fileId);
@@ -205,7 +243,7 @@ async function downloadTelegramFile(
 
     const ext = path.extname(file.file_path) || `.${type}`;
     const filename = `telegram_${messageId}_${Date.now()}${ext}`;
-    const localPath = path.join(FILES_DIR, filename);
+    const localPath = path.join(dir, filename);
 
     const fileUrl = `https://api.telegram.org/file/bot${bot.token}/${file.file_path}`;
     const response = await fetch(fileUrl);
@@ -220,6 +258,8 @@ async function downloadTelegramFile(
 
     const buffer = await response.arrayBuffer();
     await Bun.write(localPath, buffer);
+    // The folder decides who can get in; its group (such as gog's helper) may read the file
+    if (dir !== FILES_DIR) fs.chmodSync(localPath, 0o660);
 
     logger.info("Downloaded Telegram file", {
       fileId,
@@ -807,13 +847,13 @@ export async function startTelegramBot(
 
       const messageId = `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
       const photo = ctx.message.photo[ctx.message.photo.length - 1];
-      const filePath = await downloadTelegramFile(bot, photo.file_id, messageId, "photo");
+      const filePath = await downloadTelegramFile(bot, photo.file_id, messageId, "photo", await attachmentsDir(agentId));
 
       const message = createTelegramMessage({
         chatId: ctx.chat.id,
         messageId: ctx.message.message_id,
         from: ctx.from,
-        text: ctx.message.caption || "[Image]",
+        text: attachmentText("Image", filePath, ctx.message.caption),
         timestamp: ctx.message.date,
         media: filePath
           ? [{ type: "photo", fileId: photo.file_id, mimeType: "image/jpeg" }]
@@ -911,14 +951,20 @@ export async function startTelegramBot(
         bot,
         ctx.message.document.file_id,
         messageId,
-        "document"
+        "document",
+        await attachmentsDir(agentId)
       );
 
       const message = createTelegramMessage({
         chatId: ctx.chat.id,
         messageId: ctx.message.message_id,
         from: ctx.from,
-        text: ctx.message.caption || "[Document]",
+        text: attachmentText(
+          "Document",
+          filePath,
+          ctx.message.caption,
+          ctx.message.document.file_name
+        ),
         timestamp: ctx.message.date,
         media: filePath
           ? [{ type: "document", fileId: ctx.message.document.file_id, mimeType: ctx.message.document.mime_type }]
