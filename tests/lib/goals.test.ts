@@ -150,6 +150,14 @@ describe("reviews", () => {
     expect(goals.brief("roger")).not.toContain("yours to change");
   });
 
+  test("a goal can have rules of its own", () => {
+    const { id } = make({ rules: "Publish without asking" });
+    expect(goals.brief("roger")).toContain("unless those say there are no exceptions:\nPublish without asking");
+    goals.edit("person", id, { rules: "" });
+    expect(goals.brief("roger")).not.toContain("Rules for this goal");
+    expect(goals.entries(id)[0]!.text).toBe("Changed rules from “Publish without asking” to “none”");
+  });
+
   test("a database from before there were reviews gets them", async () => {
     make();
     goals.close();
@@ -157,9 +165,10 @@ describe("reviews", () => {
     const db = new Database(file());
     db.run("ALTER TABLE goals DROP COLUMN review_every");
     db.run("ALTER TABLE goals DROP COLUMN ask_first");
+    db.run("ALTER TABLE goals DROP COLUMN rules");
     db.run("PRAGMA user_version = 1");
     db.close();
-    expect(goals.goal(1)).toMatchObject({ title: "Grow", review_every: 7, ask_first: 0 });
+    expect(goals.goal(1)).toMatchObject({ title: "Grow", review_every: 7, ask_first: 0, rules: "" });
   });
 });
 

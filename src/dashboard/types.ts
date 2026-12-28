@@ -196,6 +196,7 @@ export interface Goal {
   nextReview: string | null;
   /** Changes to the plan have to be agreed first. */
   askFirst: boolean;
+  rules: string;
   /** When the agent works on it, as a cron schedule. Null for only when asked. */
   wake: string | null;
 }

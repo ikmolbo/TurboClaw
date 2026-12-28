@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import Page from '#lib/app/Page.svelte';
+	import Unsaved from '#lib/app/Unsaved.svelte';
 	import Pick from '#lib/app/Pick.svelte';
 	import Confirm from '#lib/app/Confirm.svelte';
 	import { agentName, api, change, live, showError, url, type GoalDetail, type Saved } from '#lib/app/live.svelte.js';
@@ -47,6 +48,11 @@
 	const reviewEvery = $derived(String(goal?.reviewEvery ?? 'never'));
 	const setReview = (value: string) => save(api('PUT', url('goals', id, 'review'), { days: value === 'never' ? null : Number(value) }), 'Review period saved');
 
+	let rules = $state<string | null>(null);
+	const saveRules = async () => {
+		if (await save(api('PUT', url('goals', id, 'review'), { rules }), 'Rules saved')) rules = null;
+	};
+
 	type Task = GoalDetail['tasks'][number];
 	const repeats = (t: Task) => ({ day: 'Every day', weekday: 'Every weekday', week: 'Every week' })[t.every!] ?? `Every ${t.every!.split(',').join(', ')}`;
 	const about = (t: Task) => {
@@ -73,6 +79,7 @@
 	{/if}
 {/snippet}
 
+<Unsaved changed={rules !== null && rules !== goal?.rules} />
 {#if !goal}
 	<Page title="Goal not found"><Button class="w-fit" href={resolve('/goals')}>All goals</Button></Page>
 {:else}
@@ -113,6 +120,12 @@
 				<Pick id="ask" bind:value={() => (goal.askFirst ? 'ask' : 'self'), (v) => save(api('PUT', url('goals', id, 'review'), { askFirst: v === 'ask' }), 'Saved')} options={[{ value: 'self', label: 'Change it and carry on' }, { value: 'ask', label: 'Ask me first' }]} />
 				<Field.FieldDescription>It’s told not to change your aim or end date by itself.</Field.FieldDescription>
 			</Field.Field>
+				<Field.Field class="md:col-span-2">
+					<Field.FieldLabel for="rules">Rules for this goal</Field.FieldLabel>
+					<Textarea id="rules" rows={2} placeholder="Optional. For example: publish without asking, but check with me before spending money." bind:value={() => rules ?? goal.rules, (v) => (rules = v)} />
+					<Field.FieldDescription>For this goal, these come before the agent’s general instructions.</Field.FieldDescription>
+					{#if rules !== null && rules !== goal.rules}<div class="flex gap-2"><Button size="sm" onclick={saveRules}>Save rules</Button><Button size="sm" variant="ghost" onclick={() => (rules = null)}>Cancel</Button></div>{/if}
+				</Field.Field>
 			</Field.FieldGroup>
 		{/if}
 

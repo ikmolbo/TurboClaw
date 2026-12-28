@@ -25,6 +25,8 @@ export interface Goal {
   review_every: number | null;
   /** 1 if changes to the plan have to be agreed first. 0 if the agent makes them itself. */
   ask_first: number;
+  /** What it may and may not do for this goal, in the person's words. Empty for nothing special. */
+  rules: string;
 }
 
 export interface GoalTask {

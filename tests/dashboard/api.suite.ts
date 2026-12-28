@@ -618,6 +618,8 @@ describe("goals", () => {
     expect((await call("PUT", `goals/${id}/review`, { days: "often" })).status).toBe(400);
     expect((await call("PUT", `goals/${id}/review`, { days: null, askFirst: true })).status).toBe(200);
     expect((await state()).goals[0].askFirst).toBe(true);
+    expect((await call("PUT", `goals/${id}/review`, { rules: "Check before spending" })).status).toBe(200);
+    expect((await state()).goals[0]).toMatchObject({ rules: "Check before spending", askFirst: true });
     expect((await state()).goals[0].reviewEvery).toBeNull();
   });
 

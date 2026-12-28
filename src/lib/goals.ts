@@ -42,7 +42,7 @@ const SCHEMA = `
 `;
 
 /** What each version of the database added, in order. Never change one: add another. */
-const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEFAULT 7; ALTER TABLE goals ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0"];
+const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEFAULT 7; ALTER TABLE goals ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0", "ALTER TABLE goals ADD COLUMN rules TEXT NOT NULL DEFAULT ''"];
 export const DEFAULT_REVIEW = 7;
 
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -242,7 +242,7 @@ export class Goals {
     return days;
   }
 
-  add(by: string, input: { agent: string; title: string; outcome?: string; start?: string; due?: string; plan?: string; measure?: string; target?: number; review?: number | null; askFirst?: boolean }): Goal {
+  add(by: string, input: { agent: string; title: string; outcome?: string; start?: string; due?: string; plan?: string; measure?: string; target?: number; review?: number | null; askFirst?: boolean; rules?: string }): Goal {
     if (!input.title.trim()) throw new GoalError("Give the goal a title.");
     const start = this.day(input.start, "the start") ?? this.today();
     const due = this.day(input.due, "the end");
@@ -250,8 +250,8 @@ export class Goals {
     if (input.target !== undefined && !input.measure) throw new GoalError("Say what the target measures, with --measure.");
     const review = this.reviewDays(input.review === undefined ? DEFAULT_REVIEW : input.review);
     return this.change((db) => {
-      const { id } = db.query("INSERT INTO goals (agent, title, outcome, status, start, due, plan, measure, target, review_every, ask_first) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?) RETURNING id")
-        .get(input.agent, input.title.trim(), input.outcome?.trim() ?? "", start, due, input.plan?.trim() ?? "", input.measure?.trim() || null, input.target ?? null, review, input.askFirst ? 1 : 0) as { id: number };
+      const { id } = db.query("INSERT INTO goals (agent, title, outcome, status, start, due, plan, measure, target, review_every, ask_first, rules) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+        .get(input.agent, input.title.trim(), input.outcome?.trim() ?? "", start, due, input.plan?.trim() ?? "", input.measure?.trim() || null, input.target ?? null, review, input.askFirst ? 1 : 0, input.rules?.trim() ?? "") as { id: number };
       this.log(db, { goal: id, by, kind: "status", text: "draft" });
       return this.goal(id);
     });
@@ -270,19 +270,19 @@ export class Goals {
     });
   }
 
-  edit(by: string, id: number, input: { title?: string; outcome?: string; due?: string; measure?: string; target?: number; review?: number | null; askFirst?: boolean }, why = ""): Goal {
+  edit(by: string, id: number, input: { title?: string; outcome?: string; due?: string; measure?: string; target?: number; review?: number | null; askFirst?: boolean; rules?: string }, why = ""): Goal {
     const goal = this.goal(id);
     const next = {
       title: input.title?.trim() || goal.title, outcome: input.outcome?.trim() ?? goal.outcome, due: input.due === undefined ? goal.due : this.day(input.due, "the end"),
       measure: input.measure?.trim() ?? goal.measure, target: input.target ?? goal.target,
       review_every: input.review === undefined ? goal.review_every : this.reviewDays(input.review),
-      ask_first: input.askFirst === undefined ? goal.ask_first : input.askFirst ? 1 : 0,
+      ask_first: input.askFirst === undefined ? goal.ask_first : input.askFirst ? 1 : 0, rules: input.rules?.trim() ?? goal.rules,
     };
     const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => next[k] !== goal[k]);
     if (!changed.length) return goal;
     return this.change((db) => {
-      db.query("UPDATE goals SET title = ?, outcome = ?, due = ?, measure = ?, target = ?, review_every = ?, ask_first = ? WHERE id = ?").run(next.title, next.outcome, next.due, next.measure, next.target, next.review_every, next.ask_first, id);
-      this.log(db, { goal: id, by, kind: "decision", text: `Changed ${changed.map((k) => (k === "ask_first" ? `who decides on the plan: ${next[k] ? "the person has to agree changes first" : "the agent can change it itself"}` : k === "review_every" ? `reviews from ${every(goal[k])} to ${every(next[k])}` : `${k} from “${goal[k] ?? "none"}” to “${next[k] ?? "none"}”`)).join(", ")}${why ? `: ${why}` : ""}` });
+      db.query("UPDATE goals SET title = ?, outcome = ?, due = ?, measure = ?, target = ?, review_every = ?, ask_first = ?, rules = ? WHERE id = ?").run(next.title, next.outcome, next.due, next.measure, next.target, next.review_every, next.ask_first, next.rules, id);
+      this.log(db, { goal: id, by, kind: "decision", text: `Changed ${changed.map((k) => (k === "ask_first" ? `who decides on the plan: ${next[k] ? "the person has to agree changes first" : "the agent can change it itself"}` : k === "review_every" ? `reviews from ${every(goal[k])} to ${every(next[k])}` : `${k} from “${goal[k] || "none"}” to “${next[k] || "none"}”`)).join(", ")}${why ? `: ${why}` : ""}` });
       return this.goal(id);
     });
   }
@@ -482,6 +482,7 @@ export class Goals {
         ? "Your person has to agree changes to the plan before you make them."
         : "The plan and tasks are yours to change whenever it helps: do it, record why and carry on, without asking. The aim and end date aren't, and your own instructions still say what else needs asking about.");
     }
+    if (goal.rules) lines.push(`Rules for this goal. Where your general instructions differ, go by these, unless those say there are no exceptions:\n${goal.rules.length > 2000 ? `${goal.rules.slice(0, 2000)}… (turboclaw goal show G${goal.id} has the rest)` : goal.rules}`);
     if (goal.plan) {
       const max = Math.max(800, Math.floor(3000 / goals));
       lines.push(goal.plan.length > max ? `Plan (the start of it: turboclaw goal show G${goal.id} has the rest):\n${goal.plan.slice(0, max)}…` : `Plan:\n${goal.plan}`);

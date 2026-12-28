@@ -129,6 +129,7 @@ export class Api {
       case "PUT goals/*/review": return this.goalChange(() => void this.options.goals.edit("person", Number(id), {
         ...(body.days !== undefined && { review: body.days === null ? null : Number(body.days) }),
         ...(typeof body.askFirst === "boolean" && { askFirst: body.askFirst }),
+        ...(typeof body.rules === "string" && { rules: body.rules }),
       }));
       case "POST goal-tasks/*/answer": return this.goalChange(() => this.options.goals.answerTask("person", Number(id), text(body.answer)));
 
@@ -332,7 +333,7 @@ export class Api {
           id: g.id, agent: g.agent, title: g.title, outcome: g.outcome, status: g.status, start: g.start, due: g.due, measure: g.measure, target: g.target,
           now: readings[0]?.value ?? null, first: readings.at(-1)?.value ?? null, done: goals.entries(g.id, ["done"], 10_000).length, open: open.length,
           waiting: open.filter((t) => t.status === "waiting").map((t) => ({ id: t.id, title: t.title, reason: goals.lastSaid(t)?.text ?? "" })),
-          reviewEvery: g.review_every, nextReview: goals.nextReview(g), askFirst: g.ask_first === 1,
+          reviewEvery: g.review_every, nextReview: goals.nextReview(g), askFirst: g.ask_first === 1, rules: g.rules,
           wake: job?.enabled ? job.schedule : null,
         };
       });
