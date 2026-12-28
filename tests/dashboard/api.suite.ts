@@ -197,6 +197,24 @@ describe("agents", () => {
     fs.rmSync(project, { recursive: true });
   });
 
+  test("extra folders are saved, kept, copied and removed", async () => {
+    fs.mkdirSync(path.join(HOME, "code"), { recursive: true });
+    const sam = async () => (await state()).agents.find((a: any) => a.id === "sam").extraFolders;
+    const extraFolders = [{ path: "~/code", about: "the app" }];
+    expect((await call("PUT", "agents/sam", await agentInput("sam", { extraFolders }))).status).toBe(200);
+    expect(await sam()).toEqual([{ path: "~/code", about: "the app", missing: false }]);
+    await call("PUT", "agents/sam", await agentInput("sam"));
+    expect((await sam()).length).toBe(1);
+    const { body } = await call("POST", "agents/sam/duplicate", {});
+    expect((await state()).agents.find((a: any) => a.id === body.id).extraFolders).toEqual(await sam());
+    fs.rmSync(path.join(HOME, "code"), { recursive: true });
+    expect((await sam())[0].missing).toBe(true);
+    expect((await call("PUT", "agents/sam", await agentInput("sam", { extraFolders: [{ path: "/etc", about: "" }] }))).status).toBe(400);
+    await call("PUT", "agents/sam", await agentInput("sam", { extraFolders: [] }));
+    expect(read(configPath)).not.toMatch(/sam:[\s\S]*?extra_folders[\s\S]*?sam-copy:/);
+    expect(await sam()).toEqual([]);
+  });
+
   test("memories can be read, and only from the memory folder", async () => {
     expect((await state()).sharedMemory).toBe(null);
     const own = path.join(workspace("sam"), "memory");

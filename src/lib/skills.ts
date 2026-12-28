@@ -38,6 +38,12 @@ export function defaultSkillsDir(): string {
   return path.join(os.homedir(), ".turboclaw", "skills");
 }
 
+/** Where new skills go: ~/.turboclaw/skills, unless skills are kept in an added folder instead. */
+export function newSkillsDir(extraFolders: string[]): string {
+  const added = extraFolders.map((f) => path.resolve(f)).find((f) => fs.existsSync(f));
+  return added && skillsIn(defaultSkillsDir()).length === 0 ? added : defaultSkillsDir();
+}
+
 export function agentSkillsDir(workspace: string): string {
   return path.join(workspace, ".claude", "skills");
 }

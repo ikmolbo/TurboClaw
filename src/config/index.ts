@@ -105,6 +105,8 @@ export const ConfigSchema = z
           provider: z.string(),
           model: z.string(),
           working_directory: z.string(),
+          /** Other folders the agent works with, such as code repos, and what each is for. */
+          extra_folders: z.array(z.object({ path: z.string(), about: z.string().optional() })).optional(),
           heartbeat: z
             .object({
               interval: z.union([z.number(), z.literal(false)]),
@@ -243,6 +245,7 @@ export function parseConfig(content: string, ext = ".yaml"): Config {
   for (const agentId of Object.keys(config.agents)) {
     const agent = config.agents[agentId];
     agent.working_directory = expandPath(agent.working_directory);
+    for (const folder of agent.extra_folders ?? []) folder.path = expandPath(folder.path);
     agent.model = expandModelShorthand(agent.model);
   }
 

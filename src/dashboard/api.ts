@@ -201,7 +201,9 @@ export class Api {
       }
       return {
         id, name: a.name, about: a.about ?? "", provider: a.provider, model: a.model,
-        folder: unexpandPath(a.working_directory), memory: a.memory_mode === "isolated" ? "own" : "shared",
+        folder: unexpandPath(a.working_directory),
+        extraFolders: (a.extra_folders ?? []).map((f) => ({ path: unexpandPath(f.path), about: f.about ?? "", missing: !fs.existsSync(f.path) })),
+        memory: a.memory_mode === "isolated" ? "own" : "shared",
         bot: a.telegram ? { ...status } : null,
         doing: doing ? { title: doing.jobName ?? (doing.source === "heartbeat" ? "Heartbeat" : doing.request.split("\n")[0]!.slice(0, 100)), since: doing.startedAt } : null,
         skills: installed.filter((s) => s.state === "link").map((s) => s.name),
@@ -271,7 +273,8 @@ export class Api {
       })),
       copies: this.copies(config, shared, 60_000).map(({ options, ...c }) => ({ ...c, options: options.map((o) => ({ ...o, label: o.value === "shared" ? "The shared copy" : `${nameOf(o.value)}’s copy` })) })),
       folders: [
-        { path: unexpandPath(Skills.defaultSkillsDir()), kind: "default" as const, missing: false },
+        // Not worth showing while it's empty and skills are kept in an added folder
+        ...(Skills.newSkillsDir(config.skill_directories) === Skills.defaultSkillsDir() ? [{ path: unexpandPath(Skills.defaultSkillsDir()), kind: "default" as const, missing: false }] : []),
         ...config.skill_directories.map((f) => ({ path: unexpandPath(f), kind: "added" as const, missing: !fs.existsSync(f) })),
         { path: "", kind: "builtIn" as const, missing: false },
       ],
@@ -445,7 +448,16 @@ export class Api {
     if (!agent.model) throw new UserError("Choose a model.");
     if (!Object.hasOwn(config.providers, agent.provider)) throw new UserError("Choose a provider.");
     if (agent.folder) agent.folder = this.homeFolder(agent.folder);
+    if (Array.isArray(input.extraFolders)) {
+      agent.extraFolders = input.extraFolders.map((f: any) => ({ path: unexpandPath(this.homeFolder(text(f?.path))), about: text(f?.about).trim() }));
+      if (new Set(agent.extraFolders!.map((f) => f.path)).size < agent.extraFolders!.length) throw new UserError("The same extra folder is there twice.");
+    }
     return agent;
+  }
+
+  /** Extra folders as they are written in the settings file. */
+  private extraFolders(input: T.AgentInput) {
+    return input.extraFolders?.length ? input.extraFolders.map((f) => ({ path: f.path, ...(f.about && { about: f.about }) })) : undefined;
   }
 
   /** Save edited files, refusing if someone else (often the agent itself) changed one meanwhile. */
@@ -478,6 +490,7 @@ export class Api {
         },
         this.options.configPath
       );
+      if (input.extraFolders?.length) editConfig(this.options.configPath, (doc) => setValue(doc, ["agents", id, "extra_folders"], this.extraFolders(input)));
       // The person wrote the instructions, so the agent needn't ask who it is
       if (input.files.instructions) fs.rmSync(path.join(dir, "ONBOARDING.md"), { force: true });
       const files = Object.fromEntries(Object.entries(input.files).map(([key, file]) => {
@@ -516,6 +529,7 @@ export class Api {
         set("provider", input.provider);
         if (input.model !== before.model) set("model", input.model);
         if (dir !== before.working_directory) set("working_directory", unexpandPath(dir));
+        if (input.extraFolders) set("extra_folders", this.extraFolders(input));
         if ((input.memory === "own") !== wasOwn) set("memory_mode", input.memory === "own" ? "isolated" : "shared");
         // Without a list the agent uses Claude Code's own servers: don't cut it off by saving something else
         if (before.mcp_servers || input.mcp.length) set("mcp_servers", input.mcp);
@@ -565,7 +579,7 @@ export class Api {
     const shared = Skills.listSkills(config.skill_directories);
     return this.createAgent({
       name: `${a.name} copy`, about: a.about, provider: a.provider, model: a.model, folder: "",
-      memory: a.memory_mode === "isolated" ? "own" : "shared", mcp: a.mcp_servers ?? [], heartbeat: 0,
+      memory: a.memory_mode === "isolated" ? "own" : "shared", mcp: a.mcp_servers ?? [], heartbeat: 0, extraFolders: a.extra_folders,
       skills: Skills.agentSkills(a.working_directory, shared).filter((s) => s.state === "link").map((s) => s.name),
       files: { instructions: files.instructions, heartbeat: files.heartbeat },
     });
@@ -833,7 +847,7 @@ export class Api {
       return pick ? [{ ...c, pick: pick.value }] : [];
     });
     const own = (agent: string, name: string) => path.join(Skills.agentSkillsDir(config.agents[agent]!.working_directory), name);
-    const target = (name: string) => shared.find((s) => s.name === name && !s.hidden)?.path ?? path.join(Skills.defaultSkillsDir(), name);
+    const target = (name: string) => shared.find((s) => s.name === name && !s.hidden)?.path ?? path.join(Skills.newSkillsDir(config.skill_directories), name);
     const edits = ready.flatMap((c) => [...c.agents.map((a) => own(a, c.name)), ...(c.pick === "shared" ? [] : [target(c.name)])]);
 
     const { undo } = await this.versions.change("Made agents’ skills shared", { edits }, () => {
@@ -982,7 +996,7 @@ export class Api {
       },
     };
     const valid = validateTask(task);
-    if (!valid.success) throw new UserError(type === "command" ? "Say which command to run." : "Say what to ask the agent.");
+    if (!valid.success) throw new UserError(type === "command" ? "Say which command to run." : "Write a prompt for the agent.");
 
     let file = old?.filename;
     if (!file) {

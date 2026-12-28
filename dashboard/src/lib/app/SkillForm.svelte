@@ -25,7 +25,7 @@
 	let draft = $state($state.snapshot(files) as SkillFile[]);
 	let removed = $state<string[]>([]);
 	let name = $state('');
-	let folder = $state(live.state!.folders.find((f) => f.kind === 'default')!.path);
+	let folder = $state(live.state!.folders.find((f) => f.kind !== 'builtIn' && !f.missing)?.path ?? '');
 	let at = $state('SKILL.md');
 	let deleting = $state(false);
 	let dropping = $state(false);

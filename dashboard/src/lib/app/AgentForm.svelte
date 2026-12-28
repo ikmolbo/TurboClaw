@@ -30,7 +30,7 @@
 	/* svelte-ignore state_referenced_locally */
 	const start = {
 		name: agent?.name ?? '', about: agent?.about ?? '', provider: agent?.provider ?? (s.settings.providers.find((p) => p.name === 'anthropic') ?? s.settings.providers[0])?.name ?? '',
-		model: agent?.model ?? s.settings.defaultModel, folder: agent?.folder ?? '', memory: agent?.memory ?? 'own',
+		model: agent?.model ?? s.settings.defaultModel, folder: agent?.folder ?? '', extraFolders: (agent?.extraFolders ?? []).map(({ path, about }) => ({ path, about })), memory: agent?.memory ?? 'own',
 		skills: agent?.skills ?? [], mcp: agent?.mcp ?? [], heartbeat: String(agent?.heartbeat ?? 0),
 		texts: { instructions: files.instructions.text, heartbeat: files.heartbeat.text, memories: files.memories.text }
 	};
@@ -41,6 +41,7 @@
 	let deleting = $state(false);
 	let disconnecting = $state(false);
 	let choosing = $state(false);
+	let addingFolder = $state(false);
 	let folderToo = $state(false);
 	const plain = (d: typeof draft) => JSON.stringify({ ...d, skills: [...d.skills].sort(), mcp: [...d.mcp].sort() });
 	const original = plain(start as typeof draft);
@@ -143,6 +144,18 @@
 					<Field.FieldLabel for="folder">Working folder</Field.FieldLabel>
 					<div class="flex items-center gap-3"><span id="folder" class="text-muted-foreground min-w-0 flex-1 truncate font-mono text-sm">{draft.folder || 'A new folder, named after the agent'}</span><Button variant="outline" size="sm" onclick={() => (choosing = true)}>Choose</Button></div>
 				</Field.Field>
+				<Field.FieldSet>
+					<Field.FieldLegend variant="label">Extra folders</Field.FieldLegend>
+					<Field.FieldDescription>Other folders it can work in, such as code repos. The agent is told what you write about each one.</Field.FieldDescription>
+					{#each draft.extraFolders as f, i (f.path)}
+						<div class="flex flex-col gap-2 border p-3">
+							<div class="flex items-center gap-3"><span class="min-w-0 flex-1 truncate font-mono text-sm">{f.path}</span><Button variant="ghost" size="sm" aria-label="Remove {f.path}" onclick={() => draft.extraFolders.splice(i, 1)}>Remove</Button></div>
+							<Input aria-label="What {f.path} is for" placeholder="What it’s for, and any rules" bind:value={f.about} />
+							{#if now?.extraFolders.find((x) => x.path === f.path)?.missing}<Field.FieldDescription class="text-destructive">This folder can’t be found, so the agent isn’t using it.</Field.FieldDescription>{/if}
+						</div>
+					{/each}
+					<Button class="w-fit" variant="outline" size="sm" onclick={() => (addingFolder = true)}>Add folder</Button>
+				</Field.FieldSet>
 				<Field.Field>
 					<Field.FieldLabel for="token">Telegram bot</Field.FieldLabel>
 					{#if !agent}
@@ -179,6 +192,7 @@
 </Page>
 
 <FolderDialog bind:open={choosing} title="Choose a working folder" action="Use this folder" start={draft.folder || '~'} onchoose={(p) => (draft.folder = p)} />
+<FolderDialog bind:open={addingFolder} title="Add an extra folder" action="Add this folder" taken={draft.extraFolders.map((f) => f.path)} onchoose={(path) => draft.extraFolders.push({ path, about: '' })} />
 <Confirm bind:open={disconnecting} title="Disconnect the bot?" text="{agent?.name} will stop answering on Telegram. To connect it again you’ll need its token from BotFather." action="Disconnect" onconfirm={() => change(api('DELETE', url('agents', agent!.id, 'bot')).then(() => ({})), 'Bot disconnected')} />
 <AlertDialog.Root bind:open={deleting}>
 	<AlertDialog.Content>

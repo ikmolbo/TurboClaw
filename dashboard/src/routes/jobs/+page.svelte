@@ -103,7 +103,7 @@
 </Page>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[90svh] overflow-y-auto sm:max-w-lg">
+	<Dialog.Content class="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
 		<Dialog.Header>
 			<Dialog.Title>{editing ? 'Edit job' : 'New job'}</Dialog.Title>
 			<Dialog.Description>What should happen, and when?</Dialog.Description>
@@ -117,12 +117,12 @@
 				{:else if every === 'Custom'}<Input aria-label="Cron schedule" class="font-mono" bind:value={custom} />{/if}
 				{#if every !== 'Custom'}<Field.FieldDescription>Saved as <code>{cron}</code></Field.FieldDescription>{/if}
 			</Field.Field>
-			<Field.Field><Field.FieldLabel for="job-type">What to do</Field.FieldLabel><Pick id="job-type" bind:value={draft.type} options={[{ value: 'agent-message', label: 'Ask an agent' }, { value: 'command', label: 'Run a command' }, ...(draft.type === 'heartbeat' ? [{ value: 'heartbeat', label: 'Heartbeat' }] : [])]} /></Field.Field>
+			<Field.Field><Field.FieldLabel for="job-type">What to do</Field.FieldLabel><Pick id="job-type" bind:value={draft.type} options={[{ value: 'agent-message', label: 'Prompt agent' }, { value: 'command', label: 'Run a command' }, ...(draft.type === 'heartbeat' ? [{ value: 'heartbeat', label: 'Heartbeat' }] : [])]} /></Field.Field>
 			{#if draft.type === 'command'}
 				<Field.Field><Field.FieldLabel for="job-command">Command</Field.FieldLabel><Input id="job-command" class="font-mono" bind:value={draft.command} /></Field.Field>
 			{:else}
 				<Field.Field><Field.FieldLabel for="job-agent">Agent</Field.FieldLabel><Pick id="job-agent" bind:value={draft.agent} options={s.agents.map((a) => ({ value: a.id, label: a.name }))} /></Field.Field>
-				{#if draft.type === 'agent-message'}<Field.Field><Field.FieldLabel for="job-message">What to ask</Field.FieldLabel><Textarea id="job-message" class="max-h-72" rows={4} bind:value={draft.message} /></Field.Field>{/if}
+				{#if draft.type === 'agent-message'}<Field.Field><Field.FieldLabel for="job-message">Prompt for agent</Field.FieldLabel><Textarea id="job-message" class="min-h-32 resize-y" bind:value={draft.message} /></Field.Field>{/if}
 				<Field.Field>
 					<Field.FieldLabel for="job-reply">Send the answer to</Field.FieldLabel>
 					<Pick id="job-reply" bind:value={() => draft.replyTo || 'none', (v) => (draft.replyTo = v === 'none' ? '' : v)} options={[{ value: 'none', label: 'Nobody, just keep it in Activity' }, ...[...new Set([...s.settings.users.map(String), draft.replyTo])].filter(Boolean).map((u) => ({ value: u, label: `Telegram user ${u}` }))]} />

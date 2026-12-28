@@ -33,6 +33,13 @@ export interface Power {
   restarting: boolean;
 }
 
+/** A folder an agent works with besides its own, such as a code repo. */
+export interface ExtraFolder {
+  path: string;
+  /** What it's for. The agent is told this. */
+  about: string;
+}
+
 export interface Agent {
   id: string;
   name: string;
@@ -40,6 +47,7 @@ export interface Agent {
   provider: string;
   model: string;
   folder: string;
+  extraFolders: (ExtraFolder & { missing: boolean })[];
   memory: "own" | "shared";
   bot: { username?: string; error?: string } | null;
   doing: { title: string; since: number } | null;
@@ -78,6 +86,8 @@ export interface AgentInput {
   model: string;
   /** Empty for a new folder named after the agent. */
   folder: string;
+  /** Left as they are when missing. */
+  extraFolders?: ExtraFolder[];
   memory: "own" | "shared";
   skills: string[];
   mcp: string[];

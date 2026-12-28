@@ -108,6 +108,9 @@ agents:
     provider: anthropic
     model: sonnet               # opus, sonnet, haiku, or full model ID
     working_directory: ~/.turboclaw/workspaces/coder
+    extra_folders:              # optional: other folders it works with, such as code repos
+      - path: ~/code/my-app
+        about: The main app. Make changes on a new branch.
     heartbeat:
       interval: 10800           # seconds (3 hours), or false to disable
       telegram_chat_id: 123456789  # who gets the heartbeat replies
@@ -323,7 +326,7 @@ Compatible with OpenAI, Groq, Mistral (Voxtral), and any OpenAI-compatible trans
 
 ## Skills
 
-Skills are Claude Code skill files. Keep yours in `~/.turboclaw/skills`, or in any folder listed under `skill_directories`. An agent uses a skill through a link in its own `.claude/skills/` directory, so there is one copy of each, and an edit reaches every agent that uses it. If two folders have a skill with the same name, only one can be used; the dashboard shows which.
+Skills are Claude Code skill files. Keep yours in `~/.turboclaw/skills`, or in any folder listed under `skill_directories`. If `~/.turboclaw/skills` is empty, new skills go in the first folder listed. An agent uses a skill through a link in its own `.claude/skills/` directory, so there is one copy of each, and an edit reaches every agent that uses it. If two folders have a skill with the same name, only one can be used; the dashboard shows which.
 
 Bundled skills, which every new agent gets:
 

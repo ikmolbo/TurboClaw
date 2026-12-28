@@ -1,3 +1,4 @@
+import fs from "fs";
 import { stripVTControlCharacters } from "util";
 import { spawn, type ChildProcess } from "child_process";
 import { createLogger } from "../lib/logger";
@@ -68,7 +69,7 @@ export function findClaudePath(): string {
 /**
  * Build a system context string with date, timezone, and OS info
  */
-function buildSystemContext(agentId?: string): string {
+function buildSystemContext(agentId?: string, folders: ExtraFolder[] = []): string {
   // "Wednesday 18th February 2026"
   const dateStr = format(new Date(), "EEEE do MMMM yyyy");
 
@@ -88,7 +89,19 @@ function buildSystemContext(agentId?: string): string {
   if (agentId) {
     context += ` Your agent ID is: ${agentId}`;
   }
+  if (folders.length > 0) {
+    context += "\n\nBesides your working directory, you can use these folders. If one has an AGENTS.md or CLAUDE.md, read it before working there.";
+    for (const f of folders) context += `\n- ${f.path}${f.about ? `: ${f.about}` : ""}`;
+  }
   return context;
+}
+
+type ExtraFolder = { path: string; about?: string };
+
+/** The agent's extra folders. A missing one is left out, so it can't stop the agent from starting. */
+function extraFolders(options: ExecuteOptions): ExtraFolder[] {
+  const agent = options.agentId ? options.config?.agents?.[options.agentId] : undefined;
+  return (agent?.extra_folders ?? []).filter((f) => fs.existsSync(f.path));
 }
 
 /**
@@ -168,7 +181,9 @@ function buildSpawnParams(
     args.push(...mcpArgs(options.config, options.agentId));
   }
 
-  args.push("--append-system-prompt", buildSystemContext(options.agentId));
+  const folders = extraFolders(options);
+  if (folders.length > 0) args.push("--add-dir", ...folders.map((f) => f.path));
+  args.push("--append-system-prompt", buildSystemContext(options.agentId, folders));
   args.push("-p", message);
 
   return { claudePath, args, env };
