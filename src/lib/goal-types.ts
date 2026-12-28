@@ -31,6 +31,8 @@ export interface Goal {
   single: number;
   /** The goal or task that led to this one, however many tasks there were in between. */
   started_by: number | null;
+  /** For a single task: the goal it helps with, on whose page it's shown. */
+  part_of: number | null;
   /** When an agent was last woken for it. */
   woken: number;
   /** Goes up each time the lead's session comes to nothing, until the goal is paused. */

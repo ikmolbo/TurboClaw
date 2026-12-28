@@ -289,12 +289,12 @@ export class Api {
     }
 
     const singles = this.singles();
-    for (const t of singles.filter((t) => t.status === "waiting")) problems.push({ id: `goal-task:${t.id}:${hashText(t.said)}`, title: `${nameOf(t.agent)} is waiting for an answer`, why: `${t.title}: ${t.said}`.slice(0, 300), page: "tasks", past: true });
+    for (const t of singles.filter((t) => t.status === "waiting")) problems.push({ id: `goal-task:${t.id}:${hashText(t.said)}`, title: `${nameOf(t.agent)} is waiting for an answer`, why: `${t.title}: ${t.said}`.slice(0, 300), ...(t.goal === null ? { page: "tasks" } : { page: "goals", about: String(t.goal) }), past: true });
     for (const goal of goals.filter((g) => g.stopped !== null)) {
       problems.push({ id: `goal-stopped:${goal.id}:${hashText(goal.stopped!)}:${goal.done}`, title: `The goal “${goal.title}” was paused`, why: `${goal.stopped}.`, page: "goals", about: String(goal.id), past: true });
     }
     for (const goal of goals.filter((g) => g.status === "active")) {
-      for (const t of goal.waiting) problems.push({ id: `goal-task:${t.id}:${hashText(t.reason)}`, title: `${nameOf(t.agent)} is waiting for an answer`, why: `${t.title}: ${t.reason}`.slice(0, 300), page: "goals", about: String(goal.id), past: true });
+      for (const t of goal.waiting.filter((t) => !t.single)) problems.push({ id: `goal-task:${t.id}:${hashText(t.reason)}`, title: `${nameOf(t.agent)} is waiting for an answer`, why: `${t.title}: ${t.reason}`.slice(0, 300), page: "goals", about: String(goal.id), past: true });
     }
 
     const mcp = Object.entries(config.mcp_servers).map(([id, server]): T.Mcp => {
@@ -325,7 +325,7 @@ export class Api {
         ...config.skill_directories.map((f) => ({ path: unexpandPath(f), kind: "added" as const, missing: !fs.existsSync(f) })),
         { path: "", kind: "builtIn" as const, missing: false },
       ],
-      mcp, jobs, goals, tasks: singles,
+      mcp, jobs, goals, tasks: singles.filter((t) => t.goal === null),
       used: { isCharged: Object.keys(config.agents).some((id) => isCharged(config, id)), total: used.cost, agents: Object.fromEntries([...used.agents].map(([id, u]) => [id, u.cost])) },
       plans: this.options.plans.all(),
       recent: entries.filter((e): e is RunSummary => e.kind === "run").slice(0, 8),
@@ -350,14 +350,16 @@ export class Api {
     const { goals } = this.options;
     try {
       return goals.goals().map((g) => {
-        const open = goals.tasks(g.id).filter((t) => t.status !== "done" && t.status !== "dropped");
+        const parts = goals.partsOf(g.id).map((p) => p.task);
+        const open = [...goals.tasks(g.id), ...parts].filter((t) => t.status !== "done" && t.status !== "dropped");
         const readings = goals.entries(g.id, ["measure"]);
         const job = jobs.get(`goal-${g.id}`);
         return {
           id: g.id, agent: g.agent, title: g.title, outcome: g.outcome, status: g.status, start: g.start, due: g.due, measure: g.measure, target: g.target,
-          now: readings[0]?.value ?? null, first: readings.at(-1)?.value ?? null, done: goals.entries(g.id, ["done"], 10_000).length, open: open.length,
+          now: readings[0]?.value ?? null, first: readings.at(-1)?.value ?? null, done: goals.entries(g.id, ["done"], 10_000).length + parts.filter((t) => t.status === "done").length, open: open.length,
           stopped: g.status === "paused" && goals.entries(g.id, ["status"], 1)[0]?.by === "turboclaw" ? goals.entries(g.id, ["decision"], 1)[0]?.text ?? "" : null,
-          waiting: open.filter((t) => t.status === "waiting").map((t) => ({ id: t.id, agent: t.agent, title: t.title, reason: goals.lastSaid(t)?.text ?? "" })),
+          waiting: open.filter((t) => t.status === "waiting").map((t) => ({ id: t.id, agent: t.agent, title: t.title, reason: goals.lastSaid(t)?.text ?? "", single: t.goal_id !== g.id })),
+          doing: open.filter((t) => t.status === "doing").map((t) => ({ id: t.id, agent: t.agent, title: t.title })),
           reviewEvery: g.review_every, nextReview: goals.nextReview(g), askFirst: g.ask_first === 1, rules: g.rules,
           wake: job?.enabled ? job.schedule : null,
         };
@@ -374,7 +376,7 @@ export class Api {
     try {
       return goals.singles(new Date(Date.now() - 7 * DAY).toISOString().slice(0, 10)).map(({ goal, task: t }) => {
         const last = goals.lastSaid(t);
-        return { id: t.id, title: t.title, agent: t.agent, from: goal.agent === t.agent ? null : goal.agent, status: t.status, due: t.due, said: last?.text ?? "", link: last?.link ?? null };
+        return { id: t.id, title: t.title, agent: t.agent, from: goal.agent === t.agent ? null : goal.agent, goal: goal.part_of, status: t.status, due: t.due, said: last?.text ?? "", link: last?.link ?? null };
       });
     } catch (error) {
       logger.error("Could not read the tasks", error);
@@ -387,7 +389,7 @@ export class Api {
     const { config } = await this.config();
     const agent = text(body.agent);
     this.agent(config, agent);
-    const task = this.goalChange(() => goals.addSingle("person", agent, { title: text(body.title), details: text(body.details) }));
+    const task = this.goalChange(() => goals.addSingle("person", agent, { title: text(body.title), details: text(body.details), partOf: Number(body.goal) || undefined }));
     await wakeAgents(goals, task.goal_id, [agent], config, queueDir);
   }
 
@@ -401,10 +403,11 @@ export class Api {
     return this.goalChange(() => {
       const { goals } = this.options;
       const goal = goals.goal(id);
+      const parts = goals.partsOf(id);
       return {
         plan: goal.plan,
-        tasks: goals.tasks(id).map(({ goal_id: _goal, ...t }) => ({ ...t, routine: t.every ? goals.routine({ goal_id: id, ...t }, goal) : null })),
-        log: goals.entries(id).filter((e) => e.text).map((e) => ({ id: e.id, at: e.at, task: e.task_id, by: e.by, kind: e.kind, text: e.text, link: e.link, value: e.value })),
+        tasks: [...goals.tasks(id), ...parts.map((p) => p.task)].map(({ goal_id, ...t }) => ({ ...t, single: goal_id !== id, routine: t.every ? goals.routine({ goal_id, ...t }, goal) : null })),
+        log: [...goals.entries(id), ...parts.flatMap((p) => goals.entries(p.goal.id).filter((e) => e.kind !== "status"))].sort((a, b) => b.id - a.id).filter((e) => e.text).map((e) => ({ id: e.id, at: e.at, task: e.task_id, by: e.by, kind: e.kind, text: e.text, link: e.link, value: e.value })),
       };
     });
   }

@@ -16,7 +16,8 @@
 				<div class="min-w-48 flex-1">
 					<p class="font-medium">{g.title}</p>
 					<p class="text-muted-foreground">{agentName(g.agent)} · {g.status === 'active' ? progress(g) : goalStatus[g.status]}{g.wake && g.status === 'active' ? ` · ${when(g.wake)}` : ''}</p>
-					{#if g.waiting.length && g.status === 'active'}<p class="pt-1"><Badge variant="destructive">Needs an answer</Badge></p>{/if}
+					{#each g.doing.slice(0, 3) as t (t.id)}<p class="pt-1 wrap-anywhere">{agentName(t.agent)} is on: {t.title}</p>{/each}
+					{#if g.waiting.length && (g.status === 'active' || g.waiting.some((t) => t.single))}<p class="pt-1"><Badge variant="destructive">Needs an answer</Badge></p>{/if}
 				</div>
 				<div class="text-muted-foreground w-48">
 					<p>{g.done} done, {g.open} to do</p>

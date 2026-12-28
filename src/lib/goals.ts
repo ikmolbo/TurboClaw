@@ -46,7 +46,8 @@ const SCHEMA = `
 const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEFAULT 7; ALTER TABLE goals ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0", "ALTER TABLE goals ADD COLUMN rules TEXT NOT NULL DEFAULT ''", "ALTER TABLE tasks ADD COLUMN after_id INTEGER REFERENCES tasks(id)",
   "ALTER TABLE tasks ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0; ALTER TABLE goals ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE goals ADD COLUMN single INTEGER NOT NULL DEFAULT 0; ALTER TABLE goals ADD COLUMN woken INTEGER NOT NULL DEFAULT 0; ALTER TABLE tasks ADD COLUMN sent_back INTEGER NOT NULL DEFAULT 0",
-  "CREATE TABLE wakes (goal_id INTEGER NOT NULL REFERENCES goals(id), day TEXT NOT NULL, times INTEGER NOT NULL, PRIMARY KEY (goal_id, day)); ALTER TABLE goals ADD COLUMN started_by INTEGER REFERENCES goals(id)"];
+  "CREATE TABLE wakes (goal_id INTEGER NOT NULL REFERENCES goals(id), day TEXT NOT NULL, times INTEGER NOT NULL, PRIMARY KEY (goal_id, day)); ALTER TABLE goals ADD COLUMN started_by INTEGER REFERENCES goals(id)",
+  "ALTER TABLE goals ADD COLUMN part_of INTEGER REFERENCES goals(id)"];
 export const DEFAULT_REVIEW = 7;
 /**
  * When to stop waking an agent for something it isn't getting done. A session
@@ -99,6 +100,12 @@ export class Goals extends Store {
       since, agent ?? null, agent ?? null, agent ?? null
     );
     return goals.flatMap((goal) => this.tasks(goal.id).slice(0, 1).map((task) => ({ goal, task })));
+  }
+
+  /** Single tasks that help with a goal, oldest first. */
+  partsOf(goalId: number): { goal: Goal; task: GoalTask }[] {
+    return this.all<Goal>("SELECT * FROM goals WHERE single = 1 AND part_of = ? ORDER BY id", goalId)
+      .flatMap((goal) => this.tasks(goal.id).slice(0, 1).map((task) => ({ goal, task })));
   }
 
   goal(id: number): Goal {
@@ -345,7 +352,7 @@ export class Goals extends Store {
   }
 
   /** Give another agent a task by itself. One from a person is the agent's own to report on. */
-  addSingle(by: string, agent: string, input: { title: string; details?: string; due?: string }, during?: number): GoalTask {
+  addSingle(by: string, agent: string, input: { title: string; details?: string; due?: string; partOf?: number }, during?: number): GoalTask {
     if (by === agent) throw new GoalError("That's for you, so just do it. To do it later, use turboclaw schedule. For more than one session's work, use a goal.");
     if (!input.title.trim()) throw new GoalError("Give the task a title.");
     const root = by === "person" || !during ? null : this.rootOf(during);
@@ -354,11 +361,36 @@ export class Goals extends Store {
       if (chain!.n >= MAX_CHAIN) throw new GoalError(`This has already led to ${chain!.n} tasks for other agents today, which is the limit. Do what you can yourself, and tell your person where it has got to.`);
     }
     const lead = by === "person" ? agent : by;
+    // Given while working on a goal, it's for that goal unless they say otherwise
+    const partOf = input.partOf ? this.realGoal(input.partOf).id : root === null ? null : this.goalBehind(during!);
     return this.change((db) => {
-      const { id } = db.query("INSERT INTO goals (agent, title, status, start, single, review_every, started_by) VALUES (?, ?, 'active', ?, 1, NULL, ?) RETURNING id").get(lead, input.title.trim(), this.today(), root) as { id: number };
+      const { id } = db.query("INSERT INTO goals (agent, title, status, start, single, review_every, started_by, part_of) VALUES (?, ?, 'active', ?, 1, NULL, ?, ?) RETURNING id").get(lead, input.title.trim(), this.today(), root, partOf) as { id: number };
       this.log(db, { goal: id, by, kind: "status", text: "active" });
       return this.addTask(by, id, { ...input, agent });
     });
+  }
+
+  private realGoal(id: number): Goal {
+    const goal = this.goal(id);
+    if (goal.single) throw new GoalError(`There is no goal G${id}.`);
+    return goal;
+  }
+
+  /** The goal itself, or the one that a single task helps with. */
+  private goalBehind(id: number): number | null {
+    const goal = this.goal(id);
+    return goal.single ? goal.part_of : goal.id;
+  }
+
+  /** Say which goal a single task helps with, or null for none. */
+  setPartOf(by: string, taskId: number, goalId: number | null): GoalTask {
+    const task = this.task(taskId);
+    const own = this.goal(task.goal_id);
+    if (!own.single) throw new GoalError(`T${taskId} is already a task in G${own.id}.`);
+    if (by !== "person" && by !== own.agent) throw new GoalError(`Only ${own.agent}, who gave T${taskId}, can say which goal it's for.`);
+    const goal = goalId === null ? null : this.realGoal(goalId);
+    this.change((db) => db.query("UPDATE goals SET part_of = ? WHERE id = ?").run(goal?.id ?? null, own.id));
+    return task;
   }
 
   /** Have a task done again, with what's wrong. */
@@ -558,9 +590,9 @@ export class Goals extends Store {
     };
     const isOpen = ({ task }: { task: GoalTask }) => task.status !== "done" && task.status !== "dropped";
     list("Single tasks for you", all.filter((s) => s.task.agent === agent && isOpen(s)).map(({ goal, task: t }) =>
-      `T${t.id} ${oneLine(t.title, 200)}${t.details ? ` (${oneLine(t.details, 800)}${t.details.length > 800 ? ` turboclaw task show T${t.id} has the rest` : ""})` : ""}, from ${goal.agent === agent ? "your person" : goal.agent}${t.due ? `, for ${shortDay(t.due)}` : ""}${t.status === "waiting" ? ", WAITING" : ""}${said(t)}`));
+      `T${t.id} ${oneLine(t.title, 200)}${t.details ? ` (${oneLine(t.details, 800)}${t.details.length > 800 ? ` turboclaw task show T${t.id} has the rest` : ""})` : ""}${goal.part_of ? `, for G${goal.part_of}` : ""}, from ${goal.agent === agent ? "your person" : goal.agent}${t.due ? `, for ${shortDay(t.due)}` : ""}${t.status === "waiting" ? ", WAITING" : ""}${said(t)}`));
     const given = all.filter((s) => s.goal.agent === agent && s.task.agent !== agent);
-    list("Single tasks you gave to others", given.filter(isOpen).map(({ task: t }) => `T${t.id} ${oneLine(t.title, 200)}: ${t.agent}, ${t.status}${said(t)}`));
+    list("Single tasks you gave to others", given.filter(isOpen).map(({ goal, task: t }) => `T${t.id} ${oneLine(t.title, 200)}${goal.part_of ? ` (for G${goal.part_of})` : ""}: ${t.agent}, ${t.status}${said(t)}`));
     list("Finished for you lately", given.filter((s) => !isOpen(s)).map(({ task: t }) => `T${t.id} ${oneLine(t.title, 200)}: ${t.agent}, ${t.status}${said(t)}`));
     return lines.join("\n");
   }

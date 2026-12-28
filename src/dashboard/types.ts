@@ -212,7 +212,9 @@ export interface Goal {
   /** Why TurboClaw paused it, if it did. */
   stopped: string | null;
   /** Tasks that need an answer, with why. */
-  waiting: { id: number; agent: string; title: string; reason: string }[];
+  waiting: { id: number; agent: string; title: string; reason: string; single: boolean }[];
+  /** What agents are in the middle of. */
+  doing: { id: number; agent: string; title: string }[];
   /** Days between reviews, or null for none, and the day the next is due. */
   reviewEvery: number | null;
   nextReview: string | null;
@@ -230,6 +232,8 @@ export interface SingleTask {
   agent: string;
   /** Who gave it, or null for a person. */
   from: string | null;
+  /** The goal it helps with, which shows it instead of the Tasks page. */
+  goal: number | null;
   status: TaskStatus;
   due: string | null;
   /** The result, the question, or whatever was last noted. */
@@ -239,7 +243,7 @@ export interface SingleTask {
 
 export interface GoalDetail {
   plan: string;
-  tasks: { id: number; agent: string; title: string; details: string; status: TaskStatus; due: string | null; every: string | null; after_id: number | null; routine: RoutineProgress | null }[];
+  tasks: { id: number; agent: string; title: string; details: string; status: TaskStatus; due: string | null; every: string | null; after_id: number | null; routine: RoutineProgress | null; /** Given by itself, to help with this goal. */ single: boolean }[];
   /** Newest first. */
   log: { id: number; at: number; task: number | null; by: string; kind: LogKind; text: string; link: string | null; value: number | null }[];
 }

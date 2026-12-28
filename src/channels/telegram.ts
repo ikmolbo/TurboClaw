@@ -12,6 +12,7 @@
 import { Bot, type Context } from "grammy";
 import type { IncomingMessage, OutgoingMessage } from "../lib/queue";
 import * as queue from "../lib/queue";
+import { PartJoiner } from "./join-parts";
 import { createLogger } from "../lib/logger";
 import { ensureFilesDir, storeFile } from "../lib/files";
 import { transcribeAudio, type TranscriptionConfig } from "../lib/transcription";
@@ -629,6 +630,32 @@ export async function startTelegramBot(
     { command: "interrupt", description: "Interrupt agent" },
   ], undefined, AbortSignal.timeout(10_000) as any);
 
+  // Long messages arrive in parts
+  const parts = new PartJoiner<TelegramMessageData & { text: string; sessionId?: string }>(async ({ sessionId, ...data }) => {
+    try {
+      const message = createTelegramMessage(data);
+      if (agentId) message.agentId = agentId;
+      message.botToken = botToken;
+      if (sessionId) message.sessionId = sessionId;
+      await queue.writeIncoming(message);
+      logger.debug("Message queued", { messageId: message.messageId, length: data.text.length });
+    } catch (error) {
+      logger.error("Error queueing text message", error);
+    }
+  });
+  const senderOf = (ctx: Context) => `${ctx.chat?.id}:${ctx.from?.id}`;
+  // Anything else, such as a photo or a command, comes after what was said before it
+  bot.use(async (ctx, next) => {
+    if (!ctx.message?.text || ctx.message.text.startsWith("/")) await parts.flush(senderOf(ctx));
+    await next();
+  });
+  const stop = bot.stop.bind(bot);
+  bot.stop = async () => {
+    await parts.flushAll();
+    await stop();
+    await parts.flushAll();
+  };
+
   // Handle /reset command
   bot.command("reset", async (ctx: Context) => {
     try {
@@ -792,36 +819,26 @@ export async function startTelegramBot(
         text: ctx.message.text.substring(0, 50).replace(/\n/g, " "),
       });
 
-      const message = createTelegramMessage({
-        chatId: ctx.chat.id,
-        messageId: ctx.message.message_id,
-        from: ctx.from,
-        text: ctx.message.text,
-        timestamp: ctx.message.date,
-      });
-
-      if (agentId) {
-        message.agentId = agentId;
-      }
-      message.botToken = botToken;
-
+      let sessionId: string | undefined;
       // Extract session ID from reply-to message footer (if replying to a previous response)
       if (ctx.message.reply_to_message) {
         const replyText =
           (ctx.message.reply_to_message as any).text ||
           (ctx.message.reply_to_message as any).caption ||
           "";
-        const extractedSessionId = extractSessionIdFromText(replyText);
-        if (extractedSessionId) {
-          message.sessionId = extractedSessionId;
-          logger.debug("Session ID extracted from reply-to", { sessionId: extractedSessionId });
-        }
+        sessionId = extractSessionIdFromText(replyText) ?? undefined;
+        if (sessionId) logger.debug("Session ID extracted from reply-to", { sessionId });
       }
 
-      await queue.writeIncoming(message);
-      logger.debug("Message queued", { messageId: message.messageId });
-
       startTyping(bot, ctx.chat.id);
+      await parts.add(senderOf(ctx), {
+        chatId: ctx.chat.id,
+        messageId: ctx.message.message_id,
+        from: ctx.from,
+        text: ctx.message.text,
+        timestamp: ctx.message.date,
+        sessionId,
+      });
     } catch (error) {
       logger.error("Error handling text message", error);
     }

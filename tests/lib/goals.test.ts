@@ -168,7 +168,7 @@ describe("reviews", () => {
     db.run("ALTER TABLE goals DROP COLUMN rules");
     db.run("ALTER TABLE tasks DROP COLUMN after_id");
     for (const table of ["tasks", "goals"]) db.run(`ALTER TABLE ${table} DROP COLUMN strikes`);
-    for (const column of ["goals DROP COLUMN single", "goals DROP COLUMN woken", "goals DROP COLUMN started_by", "tasks DROP COLUMN sent_back"]) db.run(`ALTER TABLE ${column}`);
+    for (const column of ["goals DROP COLUMN single", "goals DROP COLUMN woken", "goals DROP COLUMN started_by", "goals DROP COLUMN part_of", "tasks DROP COLUMN sent_back"]) db.run(`ALTER TABLE ${column}`);
     db.run("DROP TABLE wakes");
     db.run("PRAGMA user_version = 1");
     db.close();
@@ -320,6 +320,32 @@ describe("knowing when to stop", () => {
 });
 
 describe("single tasks", () => {
+  test("can help with a goal, even one that isn't agreed yet", () => {
+    const draft = goals.add("chief", { agent: "chief", title: "Languages" });
+    const task = goals.addSingle("chief", "sam", { title: "Which first?", partOf: draft.id });
+    expect(goals.partsOf(draft.id).map((p) => p.task.id)).toEqual([task.id]);
+    expect(goals.workers(task.goal_id)).toEqual(["sam"]);
+    expect(goals.brief("sam")).toContain(`T1 Which first?, for G${draft.id}, from chief`);
+
+    expect(() => goals.setPartOf("roger", task.id, null)).toThrow("Only chief");
+    goals.setPartOf("chief", task.id, null);
+    expect(goals.partsOf(draft.id)).toEqual([]);
+    expect(() => goals.setPartOf("chief", task.id, task.goal_id)).toThrow("There is no goal");
+    expect(() => goals.addSingle("chief", "sam", { title: "x", partOf: 99 })).toThrow("There is no goal G99");
+    const own = goals.addTask("chief", draft.id, { title: "In it" });
+    expect(() => goals.setPartOf("chief", own.id, null)).toThrow("already a task in");
+  });
+
+  test("given while working on a goal, or on a task for one, belong to it", () => {
+    const goal = make({ agent: "chief" });
+    const first = goals.addSingle("chief", "sam", { title: "First" }, goal.id);
+    const second = goals.addSingle("sam", "roger", { title: "Second" }, first.goal_id);
+    expect(goals.partsOf(goal.id).map((p) => p.task.id)).toEqual([first.id, second.id]);
+    const loose = goals.addSingle("chief", "sam", { title: "Loose" });
+    goals.addSingle("sam", "roger", { title: "Also loose" }, loose.goal_id);
+    expect(goals.partsOf(goal.id)).toHaveLength(2);
+  });
+
   test("go to another agent, and aren't shown as goals", () => {
     const task = goals.addSingle("chief", "sam", { title: "Look into the refund", details: "Order 1042" });
     expect(goals.goals()).toEqual([]);

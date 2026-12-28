@@ -668,13 +668,33 @@ describe("goals", () => {
     expect(queued()).toBe(1);
     let s = await state();
     expect(s.goals).toEqual([]);
-    expect(s.tasks).toEqual([{ id: 1, title: "Ring the printer", agent: "sam", from: null, status: "todo", due: null, said: "", link: null }]);
+    expect(s.tasks).toEqual([{ id: 1, title: "Ring the printer", agent: "sam", from: null, goal: null, status: "todo", due: null, said: "", link: null }]);
     goals.waitTask("sam", 1, "What's the number?");
     s = await state();
     expect(s.problems[0]).toMatchObject({ title: "Sam is waiting for an answer", why: "Ring the printer: What's the number?", page: "tasks" });
     expect((await call("POST", "goal-tasks/1/answer", { answer: "0113" })).status).toBe(200);
     expect((await call("DELETE", "goal-tasks/1")).status).toBe(200);
     expect((await state()).tasks[0].status).toBe("dropped");
+  });
+
+  test("a single task that helps with a goal is shown there instead", async () => {
+    const { id } = goals.add("sam", { agent: "sam", title: "Languages" });
+    expect((await call("POST", "goal-tasks", { agent: "sam", title: "Which first?", goal: String(id) })).status).toBe(200);
+    goals.waitTask("sam", 1, "How many?");
+    let s = await state();
+    expect(s.tasks).toEqual([]);
+    expect(s.goals[0]).toMatchObject({ status: "draft", open: 1, done: 0, waiting: [{ id: 1, single: true }] });
+    expect(s.problems).toHaveLength(1);
+    expect(s.problems[0]).toMatchObject({ page: "goals", about: String(id) });
+    expect((await call("POST", "goal-tasks/1/answer", { answer: "Five" })).status).toBe(200);
+    goals.startTask("sam", 1);
+    expect((await state()).goals[0].doing).toEqual([{ id: 1, agent: "sam", title: "Which first?" }]);
+    goals.finishTask("sam", 1, "Spanish", "/tmp/a.md");
+    s = await state();
+    expect(s.goals[0]).toMatchObject({ open: 0, done: 1, doing: [] });
+    const { body } = await call("GET", `goals/${id}`);
+    expect(body.tasks).toMatchObject([{ id: 1, status: "done", single: true }]);
+    expect(body.log[0]).toMatchObject({ kind: "done", task: 1, text: "Spanish", link: "/tmp/a.md" });
   });
 
   test("one that TurboClaw paused needs attention", async () => {

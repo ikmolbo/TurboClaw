@@ -73,6 +73,8 @@ Whatever you give, they get your details but nothing from your conversation. Say
 turboclaw task add "Find out why order 1042 failed" --for support --details "…"
 ```
 
+**If it helps with a goal, say so**, so your person sees it on that goal's page. If the goal is under way, make it a task in the goal, as below. If it isn't agreed yet, or the job can't wait, add `--part-of G1`. For one already given: `turboclaw task edit T5 --part-of G1`.
+
 They're woken to do it, and you're woken with the result, so don't wait. Then check it. If it isn't right, `turboclaw task again T5 "what to fix"`. If it is, tell your person.
 
 **Several steps, or work that goes on,** is a goal that you lead, with tasks in it for others, as below.

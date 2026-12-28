@@ -58,7 +58,7 @@ test("an agent sets up a goal, works on it and finishes it", async () => {
   await turboclaw(["goal", "done", "G1", "It worked"], "roger");
   expect(fs.existsSync(job)).toBe(false);
   expect((await turboclaw(["goal", "show", "G1"])).out).toContain("[decision] It worked");
-}, 30_000);
+}, 90_000); // Each step starts a program, which is slow on a busy Raspberry Pi
 
 test("a lead shares work out, and each agent is woken when it can start", async () => {
   const incoming = path.join(home, ".turboclaw", "queue", "incoming");
@@ -80,7 +80,7 @@ test("a lead shares work out, and each agent is woken when it can start", async 
   expect((await turboclaw(["task", "answer", "T1", "The 19th"], "roger")).out).toContain("Woke sam");
   expect((await turboclaw(["task", "done", "T1", "Ten topics"], "sam")).out).toContain("Woke roger, who can go on now");
   expect(queued().find((m) => m.agentId === "roger")).toMatchObject({ channel: "telegram", senderId: "42", message: expect.stringContaining("Work on your goal G1") });
-}, 30_000);
+}, 90_000);
 
 test("a single job goes to another agent, and its result comes back", async () => {
   const incoming = path.join(home, ".turboclaw", "queue", "incoming");
@@ -108,7 +108,7 @@ test("a single job goes to another agent, and its result comes back", async () =
   await turboclaw(["task", "done", "T2", "Written"], "roger");
   expect(take()).toEqual([]);
   expect((await turboclaw(["task", "add", "Something"], "roger")).err).toContain("--for");
-}, 30_000);
+}, 90_000);
 
 test("agents aren't woken for the same thing for ever", async () => {
   const incoming = path.join(home, ".turboclaw", "queue", "incoming");
@@ -126,7 +126,7 @@ test("agents aren't woken for the same thing for ever", async () => {
   const every = (cron: string, ...more: string[]) => turboclaw(["schedule", "add", "--name", "Poll", "--cron", cron, "--action", "agent-message", "--agent", "roger", "--message", "x", ...more], "roger");
   expect((await every("* * * * *")).err).toContain("more than twice an hour");
   expect((await every("* * * * *", "--condition", "false")).code).toBe(0);
-}, 30_000);
+}, 90_000);
 
 test("agents can read each other's roles", async () => {
   fs.mkdirSync(path.join(home, "sam"));
@@ -135,7 +135,7 @@ test("agents can read each other's roles", async () => {
   fs.writeFileSync(path.join(home, "sam", "ROLE.md"), "# Role\nLooks after customers");
   expect((await turboclaw(["agents", "show", "sam"], "roger")).out).toContain("Looks after customers");
   expect((await turboclaw(["agents", "list"], "roger")).out).toContain(`Role: ${path.join(home, "sam", "ROLE.md")}`);
-}, 30_000);
+}, 90_000);
 
 test("mistakes say what to do, and change nothing", async () => {
   for (const [line, said] of [
@@ -148,4 +148,14 @@ test("mistakes say what to do, and change nothing", async () => {
   }
   expect(fs.existsSync(path.join(home, ".turboclaw", "goals.db"))).toBe(true);
   expect((await turboclaw(["goal"])).out).toContain("No goals yet");
-}, 30_000);
+}, 90_000);
+
+test("a single job can be put with the goal it helps", async () => {
+  await turboclaw(["goal", "add", "Languages"], "roger");
+  await turboclaw(["task", "add", "Which first?", "--for", "sam", "--part-of", "G1"], "roger");
+  expect((await turboclaw(["goal", "show", "G1"])).out).toContain("Single jobs that help with it\n  T1 [todo] Which first? @sam");
+  expect((await turboclaw(["task", "list"])).out).toContain("part of G1");
+  expect((await turboclaw(["task", "edit", "T1", "--part-of", "none"], "roger")).code).toBe(0);
+  expect((await turboclaw(["goal", "show", "G1"])).out).not.toContain("Which first?");
+  expect((await turboclaw(["task", "add", "G1", "x", "--part-of", "G1"], "roger")).err).toContain("leave out --part-of");
+}, 90_000);

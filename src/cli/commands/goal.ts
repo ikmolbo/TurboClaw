@@ -50,10 +50,12 @@ Goals
   goal work G1                           wake everyone who has work to do for it now
   goal start | pause | done | drop G1 ["why, or how it went"]
 
-A single job for another agent, with no goal
-  task add <title> --for agent [--details "…"] [--due 2027-01-15]
+A single job for another agent
+  task add <title> --for agent [--details "…"] [--due 2027-01-15] [--part-of G1]
                                          they're woken to do it now, or on that day, and you're
-                                         woken with the result
+                                         woken with the result. If it helps with a goal, even one
+                                         that isn't agreed yet, always say which with --part-of:
+                                         your person sees it on that goal's page
   task list                              the ones still open, and those just finished
 
 Tasks
@@ -66,12 +68,13 @@ Tasks
   task wait T1 "what you need"           only your person, or something else, can move it on
   task answer T1 "what they said"
   task edit T1 [--title] [--details] [--due] [--for]
+  task edit T1 --part-of G1              for a single job: the goal it helps with (or: none)
   task drop T1 "why"
 
 Dates are YYYY-MM-DD. For a file, - means standard input.`;
 
 const OPTIONS = Object.fromEntries(
-  ["agent", "outcome", "start", "due", "measure", "target", "plan-file", "title", "why", "file", "after", "review", "ask", "rules", "every", "details", "for", "link"].map((name) => [name, { type: "string" as const }])
+  ["agent", "outcome", "start", "due", "measure", "target", "plan-file", "title", "why", "file", "after", "review", "ask", "rules", "every", "details", "for", "link", "part-of"].map((name) => [name, { type: "string" as const }])
 );
 
 function idOf(text: string | undefined, letter: "G" | "T"): number {
@@ -148,6 +151,12 @@ async function goalCommand(goals: Goals, by: string, args: string[], flags: Reco
       if (goal.measure) console.log(`Measure: ${goal.measure}${goal.target === null ? "" : `, target ${goal.target}`}`);
       console.log(`\nPlan\n${goal.plan || "  None yet"}\n\nTasks`);
       for (const t of goals.tasks(goal.id)) console.log(taskLine(goals, goal, t));
+      const parts = goals.partsOf(goal.id);
+      if (parts.length) console.log("\nSingle jobs that help with it");
+      for (const { goal: own, task: t } of parts) {
+        const last = goals.lastSaid(t);
+        console.log(`${taskLine(goals, own, { ...t, details: "" })}${last ? `\n      ${last.text.replace(/\s+/g, " ").slice(0, 300)}${last.link ? ` ${last.link}` : ""}` : ""}`);
+      }
       console.log("\nHistory, newest first");
       for (const e of goals.entries(goal.id).filter((e) => e.text)) console.log(logLine(e));
       return 0;
@@ -253,13 +262,14 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
         if (!agent) throw new GoalError("Say who it's for, with --for, or which goal it's part of, such as G1.");
         if (flag("every") || flag("after")) throw new GoalError("For --every or --after, make it part of a goal: turboclaw goal help");
         const during = Number(process.env.TURBOCLAW_GOAL_ID) || undefined;
-        const task = goals.addSingle(by, agent, { title: [first, ...rest].filter(Boolean).join(" "), details: flag("details"), due: flag("due") }, during);
+        const task = goals.addSingle(by, agent, { title: [first, ...rest].filter(Boolean).join(" "), details: flag("details"), due: flag("due"), partOf: flag("part-of") ? idOf(flag("part-of"), "G") : undefined }, during);
         const name = config.agents[agent]!.name;
         const isLater = Boolean(task.due && task.due > goals.today());
         if (!isLater) await wakeAgents(goals, task.goal_id, [agent], config, queueDir);
         console.log(`T${task.id} given to ${name}, who ${isLater ? `will be woken for it on ${shortDay(task.due!)}` : "has been woken to do it"}.${by === "person" ? "" : " Don't wait for it: you'll be woken with the result."}`);
         return 0;
       }
+      if (flag("part-of")) throw new GoalError(`That's already a task in G${idOf(first, "G")}, so leave out --part-of.`);
       const after = flag("after");
       const task = goals.addTask(by, idOf(first, "G"), { title: text, agent, details: flag("details"), due: flag("due"), every: flag("every"), after: after ? idOf(after, "T") : undefined });
       say(task, "added");
@@ -269,7 +279,7 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
     case "show": {
       const task = goals.task(idOf(first, "T"));
       const goal = goals.goal(task.goal_id);
-      console.log(`${goal.single ? `From ${goal.agent === task.agent ? "a person" : goal.agent}` : `G${goal.id}`}\n${taskLine(goals, goal, task)}`);
+      console.log(`${goal.single ? `From ${goal.agent === task.agent ? "a person" : goal.agent}${goal.part_of ? `, for G${goal.part_of}` : ""}` : `G${goal.id}`}\n${taskLine(goals, goal, task)}`);
       for (const e of goals.entries(task.goal_id).filter((e) => e.task_id === task.id && e.text)) console.log(logLine(e));
       return 0;
     }
@@ -277,7 +287,7 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
       const singles = goals.singles(goals.today());
       for (const { goal, task: t } of singles) {
         const last = goals.lastSaid(t);
-        console.log(`T${t.id} [${t.status}] ${t.title} — ${t.agent}${goal.agent === t.agent ? "" : `, for ${goal.agent}`}${t.due ? `, on ${t.due}` : ""}${last ? `\n    ${last.text.replace(/\s+/g, " ").slice(0, 300)}${last.link ? ` ${last.link}` : ""}` : ""}`);
+        console.log(`T${t.id} [${t.status}] ${t.title} — ${t.agent}${goal.agent === t.agent ? "" : `, for ${goal.agent}`}${goal.part_of ? `, part of G${goal.part_of}` : ""}${t.due ? `, on ${t.due}` : ""}${last ? `\n    ${last.text.replace(/\s+/g, " ").slice(0, 300)}${last.link ? ` ${last.link}` : ""}` : ""}`);
       }
       console.log(singles.length ? "Tasks in goals are under: turboclaw goal show G1" : "No single tasks. Those in goals are under: turboclaw goal show G1");
       return 0;
@@ -316,7 +326,9 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
       console.log(woken.length ? `Recorded. Woke ${task.agent} to carry on.` : "Recorded, and ready to carry on.");
       return 0;
     }
-    case "edit": say(goals.editTask(idOf(first, "T"), { title: flag("title"), details: flag("details"), due: flag("due"), agent }), "changed"); return 0;
+    case "edit":
+      if (flag("part-of")) goals.setPartOf(by, idOf(first, "T"), flag("part-of") === "none" ? null : idOf(flag("part-of"), "G"));
+      say(goals.editTask(idOf(first, "T"), { title: flag("title"), details: flag("details"), due: flag("due"), agent }), "changed"); return 0;
     case "drop": {
       const id = idOf(first, "T");
       goals.dropTask(by, id, text);

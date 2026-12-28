@@ -38,7 +38,7 @@
 	};
 	const setStatus = (status: string, message: string) => save(api('PUT', url('goals', id, 'status'), { status }), message);
 	async function answer(task: number) {
-		if (await save(api('POST', url('goal-tasks', String(task), 'answer'), { answer: answers[task] }), goal!.status === 'active' ? `Answer saved. ${agentName(goal!.waiting.find((t) => t.id === task)?.agent ?? goal!.agent)} will carry on now` : 'Answer saved')) delete answers[task];
+		if (await save(api('POST', url('goal-tasks', String(task), 'answer'), { answer: answers[task] }), (goal!.status === 'active' || goal!.waiting.find((t) => t.id === task)?.single) ? `Answer saved. ${agentName(goal!.waiting.find((t) => t.id === task)?.agent ?? goal!.agent)} will carry on now` : 'Answer saved')) delete answers[task];
 	}
 	async function savePlan() {
 		if (await save(api('PUT', url('goals', id, 'plan'), { plan: editing.plan, why: editing.why, before: detail!.plan }), 'Plan saved')) editing.open = false;
@@ -56,8 +56,8 @@
 	type Task = GoalDetail['tasks'][number];
 	const repeats = (t: Task) => ({ day: 'Every day', weekday: 'Every weekday', week: 'Every week' })[t.every!] ?? `Every ${t.every!.split(',').join(', ')}`;
 	const about = (t: Task) => {
-		const parts = [];
-		if (t.agent !== goal!.agent) parts.push(agentName(t.agent));
+		const parts: string[] = [];
+		parts.push(agentName(t.agent));
 		if (t.routine) {
 			parts.push(repeats(t), `${t.routine.done} done`);
 			if (t.routine.missed) parts.push(`${t.routine.missed} missed`);
@@ -68,7 +68,23 @@
 		return parts.join(' · ');
 	};
 	const open = $derived(detail?.tasks.filter((t) => t.status !== 'done' && t.status !== 'dropped') ?? []);
-	const done = $derived(detail?.log.filter((e) => e.kind === 'done') ?? []);
+	const groups = $derived([
+		{ title: 'Under way', tasks: open.filter((t) => t.status === 'doing' || t.status === 'waiting'), none: 'Nobody is in the middle of anything.' },
+		{ title: 'To do', tasks: open.filter((t) => t.status === 'todo'), none: 'Nothing lined up.' }
+	]);
+	// A repeated task is done many times. Any other only once: what was sent back and done again shows its latest result
+	const done = $derived.by(() => {
+		const tasks = new Map(detail?.tasks.map((t) => [t.id, t]));
+		const seen: number[] = [];
+		return (detail?.log ?? []).filter((e) => e.kind === 'done').map((entry) => ({ entry, task: entry.task === null ? undefined : tasks.get(entry.task) })).filter(({ task }) => {
+			if (!task || task.every) return true;
+			if (task.status !== 'done' || seen.includes(task.id)) return false;
+			seen.push(task.id);
+			return true;
+		});
+	});
+	const isOver = $derived(goal?.status === 'done' || goal?.status === 'dropped');
+	let showAll = $state(false);
 	const kinds: Record<string, string> = { status: 'Status', plan: 'Plan changed', started: 'Started', done: 'Done', waiting: 'Needs an answer', answer: 'Answer', decision: 'Decision', note: 'Note', measure: 'Measured', review: 'Review', auto: 'From TurboClaw' };
 	const who = (by: string) => (by === 'person' ? 'You' : by === 'turboclaw' ? 'TurboClaw' : agentName(by));
 	const isAddress = (link: string) => /^https?:\/\//.test(link);
@@ -111,45 +127,42 @@
 			</div>
 		{/if}
 
-		{#if goal.status !== 'done' && goal.status !== 'dropped'}
-			<Field.FieldGroup class="grid gap-4 md:grid-cols-2">
-			<Field.Field>
-				<Field.FieldLabel for="review">Review progress</Field.FieldLabel>
-				<Pick id="review" bind:value={() => reviewEvery, setReview} options={periods.some((p) => p.value === reviewEvery) ? periods : [...periods, { value: reviewEvery, label: `Every ${reviewEvery} days` }]} />
-				<Field.FieldDescription>{agentName(goal.agent)} checks what’s working.{goal.nextReview ? ` Next: ${dayName(goal.nextReview)}.` : ''}</Field.FieldDescription>
-			</Field.Field>
-			<Field.Field>
-				<Field.FieldLabel for="ask">When the plan should change</Field.FieldLabel>
-				<Pick id="ask" bind:value={() => (goal.askFirst ? 'ask' : 'self'), (v) => save(api('PUT', url('goals', id, 'review'), { askFirst: v === 'ask' }), 'Saved')} options={[{ value: 'self', label: 'Change it and carry on' }, { value: 'ask', label: 'Ask me first' }]} />
-				<Field.FieldDescription>It’s told not to change your aim or end date by itself.</Field.FieldDescription>
-			</Field.Field>
-				<Field.Field class="md:col-span-2">
-					<Field.FieldLabel for="rules">Rules for this goal</Field.FieldLabel>
-					<Textarea id="rules" rows={2} placeholder="Optional. For example: publish without asking, but check with me before spending money." bind:value={() => rules ?? goal.rules, (v) => (rules = v)} />
-					<Field.FieldDescription>For this goal, these come before the agent’s general instructions.</Field.FieldDescription>
-					{#if rules !== null && rules !== goal.rules}<div class="flex gap-2"><Button size="sm" onclick={saveRules}>Save rules</Button><Button size="sm" variant="ghost" onclick={() => (rules = null)}>Cancel</Button></div>{/if}
-				</Field.Field>
-			</Field.FieldGroup>
-		{/if}
-
 		{#if !detail}<p class="text-muted-foreground text-sm">Loading…</p>{:else}
 			<Tabs.Root value="tasks" class="gap-6">
-				<div class="overflow-x-auto"><Tabs.List><Tabs.Trigger value="tasks">To do</Tabs.Trigger><Tabs.Trigger value="done">Done</Tabs.Trigger><Tabs.Trigger value="plan">Plan</Tabs.Trigger><Tabs.Trigger value="history">History</Tabs.Trigger></Tabs.List></div>
-				<Tabs.Content value="tasks">
-					<ul class="flex flex-col divide-y border-y text-sm">
-						{#each open as t (t.id)}
-							<li class="flex items-start gap-4 py-3">
-								<div class="min-w-0 flex-1"><p class="wrap-anywhere">{t.title}</p>{#if about(t)}<p class="text-muted-foreground">{about(t)}</p>{/if}{#if t.details}<p class="text-muted-foreground wrap-anywhere whitespace-pre-line">{t.details}</p>{/if}</div>
-								{#if t.status === 'doing'}<Badge>Started</Badge>{:else if t.status === 'waiting'}<Badge variant="destructive">Needs an answer</Badge>{/if}
-							</li>
-						{:else}<li class="text-muted-foreground py-3">Nothing to do.</li>{/each}
-					</ul>
-				</Tabs.Content>
-				<Tabs.Content value="done">
-					<ul class="flex flex-col divide-y border-y text-sm">
-						{#each done as e (e.id)}<li class="py-3"><p class="wrap-anywhere">{e.text}</p><p class="text-muted-foreground">{moment(e.at)} {@render link(e.link)}</p></li>
-						{:else}<li class="text-muted-foreground py-3">Nothing yet.</li>{/each}
-					</ul>
+				<div class="overflow-x-auto"><Tabs.List><Tabs.Trigger value="tasks">Tasks</Tabs.Trigger><Tabs.Trigger value="plan">Plan</Tabs.Trigger><Tabs.Trigger value="history">History</Tabs.Trigger>{#if !isOver}<Tabs.Trigger value="settings">Settings</Tabs.Trigger>{/if}</Tabs.List></div>
+				<Tabs.Content value="tasks" class="flex flex-col gap-8">
+					{#each groups as g (g.title)}
+						<section class="flex flex-col gap-2">
+							<h2 class="text-sm font-medium">{g.title} <span class="text-muted-foreground font-normal">{g.tasks.length}</span></h2>
+							<ul class="flex flex-col divide-y border-y text-sm">
+								{#each g.tasks as t (t.id)}
+									<li class="flex items-start gap-4 py-3">
+										<div class="min-w-0 flex-1">
+											<p class="wrap-anywhere">{t.title}</p>
+											<p class="text-muted-foreground">{about(t)}</p>
+											{#if t.details}<details class="text-muted-foreground"><summary class="cursor-pointer">Details</summary><p class="pt-1 wrap-anywhere whitespace-pre-line">{t.details}</p></details>{/if}
+										</div>
+										{#if t.status === 'waiting'}<Badge variant="destructive">Needs an answer</Badge>{/if}
+										{#if t.single}<Button variant="ghost" size="sm" aria-label="Drop: {t.title}" onclick={() => save(api('DELETE', url('goal-tasks', String(t.id))), 'Task dropped')}>Drop</Button>{/if}
+									</li>
+								{:else}<li class="text-muted-foreground py-3">{g.none}</li>{/each}
+							</ul>
+						</section>
+					{/each}
+					<section class="flex flex-col gap-2">
+						<h2 class="text-sm font-medium">Done <span class="text-muted-foreground font-normal">{done.length}</span></h2>
+						<ul class="flex flex-col divide-y border-y text-sm">
+							{#each showAll ? done : done.slice(0, 10) as { entry: e, task: t } (e.id)}
+								<li class="py-3">
+									{#if t}<p class="wrap-anywhere">{t.title}</p>{/if}
+									<p class="text-muted-foreground">{who(e.by)} · {moment(e.at)}</p>
+									<p class="line-clamp-4 pt-1 wrap-anywhere">{e.text}</p>
+									{#if e.link}<p class="text-muted-foreground">{@render link(e.link)}</p>{/if}
+								</li>
+							{:else}<li class="text-muted-foreground py-3">Nothing yet.</li>{/each}
+						</ul>
+						{#if done.length > 10 && !showAll}<Button class="w-fit" variant="ghost" size="sm" onclick={() => (showAll = true)}>Show all {done.length}</Button>{/if}
+					</section>
 				</Tabs.Content>
 				<Tabs.Content value="plan" class="flex flex-col gap-4 text-sm">
 					<p class="wrap-anywhere whitespace-pre-wrap">{detail.plan || 'No plan yet.'}</p>
@@ -160,6 +173,28 @@
 						{#each detail.log as e (e.id)}<li class="py-3"><p class="wrap-anywhere">{e.kind === 'status' ? goalStatus[e.text as keyof typeof goalStatus] : e.value !== null ? `${e.value} ${e.text}` : e.text}</p><p class="text-muted-foreground">{kinds[e.kind]} · {who(e.by)} · {moment(e.at)} {@render link(e.link)}</p></li>{/each}
 					</ul>
 				</Tabs.Content>
+				{#if !isOver}
+				<Tabs.Content value="settings">
+					<Field.FieldGroup class="grid gap-4 md:grid-cols-2">
+					<Field.Field>
+						<Field.FieldLabel for="review">Review progress</Field.FieldLabel>
+						<Pick id="review" bind:value={() => reviewEvery, setReview} options={periods.some((p) => p.value === reviewEvery) ? periods : [...periods, { value: reviewEvery, label: `Every ${reviewEvery} days` }]} />
+						<Field.FieldDescription>{agentName(goal.agent)} checks what’s working.{goal.nextReview ? ` Next: ${dayName(goal.nextReview)}.` : ''}</Field.FieldDescription>
+					</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="ask">When the plan should change</Field.FieldLabel>
+						<Pick id="ask" bind:value={() => (goal.askFirst ? 'ask' : 'self'), (v) => save(api('PUT', url('goals', id, 'review'), { askFirst: v === 'ask' }), 'Saved')} options={[{ value: 'self', label: 'Change it and carry on' }, { value: 'ask', label: 'Ask me first' }]} />
+						<Field.FieldDescription>It’s told not to change your aim or end date by itself.</Field.FieldDescription>
+					</Field.Field>
+						<Field.Field class="md:col-span-2">
+							<Field.FieldLabel for="rules">Rules for this goal</Field.FieldLabel>
+							<Textarea id="rules" rows={2} placeholder="Optional. For example: publish without asking, but check with me before spending money." bind:value={() => rules ?? goal.rules, (v) => (rules = v)} />
+							<Field.FieldDescription>For this goal, these come before the agent’s general instructions.</Field.FieldDescription>
+							{#if rules !== null && rules !== goal.rules}<div class="flex gap-2"><Button size="sm" onclick={saveRules}>Save rules</Button><Button size="sm" variant="ghost" onclick={() => (rules = null)}>Cancel</Button></div>{/if}
+						</Field.Field>
+					</Field.FieldGroup>
+				</Tabs.Content>
+				{/if}
 			</Tabs.Root>
 		{/if}
 	</Page>
