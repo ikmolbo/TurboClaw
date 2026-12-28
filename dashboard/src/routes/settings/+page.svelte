@@ -117,7 +117,7 @@
 			<Textarea class="min-h-96 font-mono" aria-label="config.yaml" spellcheck={false} disabled={!file} bind:value={text} />
 		</Tabs.Content>
 		<Tabs.Content value="changes" class="flex flex-col gap-3">
-			<p class="text-muted-foreground text-sm">Changes made here. One can be undone until something changes the same files again. Keys and bot tokens aren’t kept, so those can’t.</p>
+			<p class="text-muted-foreground text-sm">Changes made here. One can be undone until something changes the same files again. Replacing or deleting a key can’t be undone, and clears the settings changes before it.</p>
 			<ul class="flex flex-col divide-y border-y text-sm">
 				{#each history ?? [] as c (c.id)}
 					<li class="flex items-center gap-4 py-3"><span class="min-w-0 flex-1">{c.label}<span class="text-muted-foreground block">{moment(c.at)}</span></span><Button variant="outline" size="sm" disabled={!c.undoable} aria-label="Undo: {c.label}" onclick={async () => { await undoChange(c.id, reset); loadHistory(); }}>Undo</Button></li>

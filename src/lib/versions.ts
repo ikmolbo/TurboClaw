@@ -133,6 +133,13 @@ export class Versions {
       });
   }
 
+  /** Drop every change that involved a file, along with the copies kept of it. Call it within alone(). */
+  forget(p: string): void {
+    for (const id of this.ids()) {
+      if (this.read(id)?.items.some((item) => item.path === p)) fs.rmSync(path.join(this.dir, id), { recursive: true, force: true });
+    }
+  }
+
   /** Run something with no other change happening at the same time. */
   alone<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.queue.then(fn, fn);

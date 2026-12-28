@@ -269,6 +269,38 @@ describe("skills", () => {
     expect(read(path.join(skillsOf("sam"), "differs", "SKILL.md"))).toContain("Sam's");
   });
 
+  test("an agent's real skills are never taken for links, even if its folder was added", async () => {
+    addSkill(skillsOf("sam"), "private");
+    expect((await call("POST", "skill-folders", { path: skillsOf("sam") })).status).toBe(400);
+    // As if it had been written into the settings by hand
+    fs.writeFileSync(configPath, `${read(configPath)}skill_directories:\n  - ${skillsOf("sam")}\n`);
+    expect((await state()).copies).toEqual([]);
+    await call("PUT", "agents/sam", await agentInput("sam", { skills: [] }));
+    expect((await call("DELETE", `skill-folders?path=${encodeURIComponent(skillsOf("sam"))}`)).status).toBe(200);
+    expect(fs.existsSync(path.join(skillsOf("sam"), "private", "SKILL.md"))).toBe(true);
+  });
+
+  test("links inside a skill still lead to the same place once it is shared", async () => {
+    addSkill(skillsOf("sam"), "linked");
+    fs.writeFileSync(path.join(workspace("sam"), "prices.md"), "10");
+    fs.symlinkSync("../../../prices.md", path.join(skillsOf("sam"), "linked", "prices.md"));
+    fs.symlinkSync("SKILL.md", path.join(skillsOf("sam"), "linked", "inside.md"));
+    const { undo } = (await call("POST", "share-skills", { choices: {} })).body;
+    const shared = path.join(base, "skills", "linked");
+    expect(read(path.join(shared, "prices.md"))).toBe("10");
+    expect(fs.readlinkSync(path.join(shared, "inside.md"))).toBe("SKILL.md");
+    await call("POST", `undo/${undo}`, {});
+    expect(fs.readlinkSync(path.join(skillsOf("sam"), "linked", "prices.md"))).toBe("../../../prices.md");
+  });
+
+  test("a link to nothing inside a skill breaks neither the pages nor sharing", async () => {
+    addSkill(skillsOf("sam"), "dangling");
+    fs.symlinkSync("/nowhere", path.join(skillsOf("sam"), "dangling", "gone"));
+    expect((await call("GET", "state")).status).toBe(200);
+    expect((await call("POST", "share-skills", { choices: {} })).body.moved).toBe(1);
+    expect(fs.readlinkSync(path.join(base, "skills", "dangling", "gone"))).toBe("/nowhere");
+  });
+
   test("saving an agent never removes a skill that is only in its own folder", async () => {
     addSkill(skillsOf("sam"), "private");
     await call("PUT", "agents/sam", await agentInput("sam", { name: "Sammy" }));
@@ -410,6 +442,29 @@ describe("settings", () => {
     for (const key of ["sk-ant-secret-abcd1234", "ghp-secret-value-5555", "123456:AAAA-secret-bot-token-zzzz"]) expect(saved).toContain(key);
   });
 
+  test("old keys in comments are hidden, and kept when saving", async () => {
+    const old = ["  # api_key: old-secret-aaaa-7777", "  # api_key: older-secret-bbbb-7777", "# was sk-ant-secret-cccc-8888"];
+    fs.writeFileSync(configPath, `${old.join("\n")}\n${read(configPath)}`);
+    const { body } = await call("GET", "settings-file");
+    expect(body.text).not.toContain("secret");
+    expect((await call("PUT", "settings-file", { text: body.text.replace("name: Sam", "name: Samuel"), hash: body.hash })).status).toBe(200);
+    const saved = read(configPath);
+    expect(saved).toContain("name: Samuel");
+    let from = 0;
+    for (const line of old) from = saved.indexOf(line.trim(), from) + 1 || expect.unreachable(line.slice(0, 12));
+  });
+
+  test("a broken file can be repaired without its keys being shown or lost", async () => {
+    const good = `${read(configPath)}mcp_servers:\n  shop:\n    url: https://example.com\n    headers:\n      X-Shop: plain-secret-3333\n`;
+    fs.writeFileSync(configPath, good.replace("name: Sam", "name: [Sam"));
+    const { body } = await call("GET", "settings-file");
+    expect(body.text).not.toContain("secret");
+    const res = await call("PUT", "settings-file", { text: body.text.replace("name: [Sam", "name: Sam"), hash: body.hash });
+    expect(res.body.error).toBeUndefined();
+    const saved = read(configPath);
+    for (const key of ["sk-ant-secret-abcd1234", "gsk-secret-value-9876", "ghp-secret-value-5555", "123456:AAAA-secret-bot-token-zzzz", "plain-secret-3333"]) expect(saved).toContain(key);
+  });
+
   test("a mistake is refused and nothing is saved", async () => {
     const before = read(configPath);
     const { body } = await call("GET", "settings-file");
@@ -420,6 +475,8 @@ describe("settings", () => {
   });
 
   test("replacing a key leaves no copy of the old one", async () => {
+    // Leaves a copy of the settings file to undo to
+    expect((await call("PUT", "agents/sam", await agentInput("sam", { name: "Sammy" }))).status).toBe(200);
     await call("PUT", "keys", { kind: "provider", name: "groq", value: "gsk-new-secret-0000" });
     const everything = Bun.spawnSync(["grep", "-rl", "gsk-secret-value-9876", base]).stdout.toString();
     expect(everything).toBe("");

@@ -6,6 +6,7 @@
  */
 
 import { stripVTControlCharacters } from "util";
+import { runShell } from "../lib/processes";
 import { z } from "zod";
 import { Cron } from "croner";
 import * as YAML from "yaml";
@@ -218,21 +219,12 @@ export async function runCondition(
   envVars: Record<string, string> = {},
   timeoutMs?: number
 ): Promise<{ result: "pass" | "quiet" | "broken"; output: string }> {
-  const proc = Bun.spawn(["sh", "-c", condition], {
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { ...process.env, ...envVars },
-    timeout: timeoutMs,
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+  const { stdout, stderr, exitCode, killed, stopped } = await runShell(condition, { env: { ...process.env, ...envVars }, timeout: timeoutMs, stoppable: true });
+  if (stopped) return { result: "quiet", output: "Stopped" };
   const output = stripVTControlCharacters(stderr.trim() || stdout.trim()).slice(-2000);
   if (exitCode === 0) return { result: "pass", output: stdout.trim().slice(-2000) };
   if (exitCode === 1) return { result: "quiet", output };
-  return { result: "broken", output: output || (proc.signalCode ? "It took too long and was stopped" : `It ended with code ${exitCode}`) };
+  return { result: "broken", output: output || (killed ? "It took too long and was stopped" : `It ended with code ${exitCode}`) };
 }
 
 export async function executeTask(
@@ -240,7 +232,7 @@ export async function executeTask(
   queueDir?: string,
   envVars?: Record<string, string>,
   jobId?: string
-): Promise<{ success: boolean; message?: string; error?: string; skipped?: boolean; broken?: boolean }> {
+): Promise<{ success: boolean; message?: string; error?: string; skipped?: boolean; broken?: boolean; stopped?: boolean }> {
   const { action } = task;
   const job = jobId ? { jobId, jobName: task.name } : {};
 
@@ -290,20 +282,8 @@ export async function executeTask(
     }
 
     case "command": {
-      const cmd = action.command!;
-      const env = envVars
-        ? { ...process.env, ...envVars }
-        : undefined;
-      const proc = Bun.spawn(["sh", "-c", cmd], {
-        stdout: "pipe",
-        stderr: "pipe",
-        env,
-      });
-      const [stdout, stderr, exitCode] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-        proc.exited,
-      ]);
+      const { stdout, stderr, exitCode, stopped } = await runShell(action.command!, { env: { ...process.env, ...envVars }, stoppable: true });
+      if (stopped) return { success: false, error: "Stopped", stopped: true };
       if (exitCode !== 0) {
         return {
           success: false,
@@ -356,9 +336,10 @@ export async function runTask(
   if (task.action.type === "command" || !result.success) {
     // With a check in front, whether there is a run to record is only known now
     const record = run ?? history?.start({ ...about, source: "job", request: task.action.command ?? task.action.message ?? "" });
-    record?.end({ status: result.success ? "ok" : "failed", reply: result.message, error: result.error });
+    record?.end({ status: result.success ? "ok" : result.stopped ? "stopped" : "failed", reply: result.message, error: result.error });
   }
-  if (result.success) logger.info("Task executed", { name: task.name, message: result.message });
+  if (result.stopped) logger.info("Task stopped", { name: task.name });
+  else if (result.success) logger.info("Task executed", { name: task.name, message: result.message });
   else logger.error("Task failed", { name: task.name, error: result.error });
   return result;
 }

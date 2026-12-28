@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from "util";
-import { spawn } from "child_process";
+import { spawn, type ChildProcess } from "child_process";
 import { createLogger } from "../lib/logger";
 import { join } from "path";
 import os from "os";
@@ -7,6 +7,7 @@ import { format } from "date-fns";
 import type { Config } from "../config";
 import { mcpArgs } from "../lib/mcp";
 import type { Usage } from "../lib/history";
+import { DRAIN_MS } from "../lib/processes";
 
 const logger = createLogger("executor");
 
@@ -174,13 +175,50 @@ function buildSpawnParams(
 }
 
 /**
+ * Calls back once when Claude has finished, with its exit code and, if it was
+ * killed, why. A program it left in the background can keep its output open for
+ * ever, so after it exits that is only waited for briefly.
+ */
+function whenFinished(child: ChildProcess, callback: (code: number, killed?: string) => void): void {
+  let finished = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const finish = (code: number | null, signal?: NodeJS.Signals | null) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    if (code !== null) return callback(code);
+    callback(-1, `Claude was stopped before it finished${signal === "SIGKILL" ? ", perhaps because the machine ran out of memory" : ""}`);
+  };
+  child.on("exit", (code, signal) => {
+    timer = setTimeout(() => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finish(code, signal);
+    }, DRAIN_MS);
+  });
+  child.on("close", finish);
+}
+
+/** Ask Claude to stop, and make it stop if it doesn't. */
+function cancelHandle(child: ChildProcess): StreamingHandle {
+  return {
+    cancel: () => {
+      child.kill();
+      setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, 3000).unref();
+    },
+  };
+}
+
+/**
  * Execute a Claude prompt (non-streaming).
  * Returns a Promise<ExecutionResult>.
  */
 export async function executePrompt(
   workingDirectory: string,
   message: string,
-  options: ExecuteOptions = {}
+  options: ExecuteOptions & { onStart?: (handle: StreamingHandle) => void } = {}
 ): Promise<ExecutionResult> {
   const { claudePath, args, env } = buildSpawnParams(workingDirectory, message, options);
 
@@ -219,8 +257,9 @@ export async function executePrompt(
       });
     });
 
-    childProcess.on("close", (exitCode: number | null) => {
-      const code = exitCode ?? 0;
+    options.onStart?.(cancelHandle(childProcess));
+
+    whenFinished(childProcess, (code, killed) => {
       if (code === 0) {
         logger.info("Claude execution completed", {
           exitCode: code,
@@ -234,11 +273,11 @@ export async function executePrompt(
       } else {
         logger.error("Claude execution failed", {
           exitCode: code,
-          error: errorOutput,
+          error: killed ?? errorOutput,
         });
         resolve({
           success: false,
-          error: stripVTControlCharacters(errorOutput) || "Claude execution failed",
+          error: killed ?? (stripVTControlCharacters(errorOutput) || "Claude execution failed"),
           output: output.trim(),
           exitCode: code,
         });
@@ -370,11 +409,10 @@ export function executePromptStreaming(
     callbacks.onError(error);
   });
 
-  childProcess.on("close", (exitCode: number | null) => {
+  whenFinished(childProcess, (code, killed) => {
     // Process any remaining data in the line buffer
     handleLine(lineBuffer);
 
-    const code = exitCode ?? 0;
     // Prefer the result event text, fall back to accumulated chunks
     const output = resultText || textFromChunks;
 
@@ -388,7 +426,7 @@ export function executePromptStreaming(
     } else {
       callbacks.onComplete({
         success: false,
-        error: stripVTControlCharacters(errorOutput) || "Claude execution failed",
+        error: killed ?? (stripVTControlCharacters(errorOutput) || "Claude execution failed"),
         output: output.trim(),
         exitCode: code,
         usage,
@@ -396,9 +434,5 @@ export function executePromptStreaming(
     }
   });
 
-  return {
-    cancel: () => {
-      childProcess.kill();
-    },
-  };
+  return cancelHandle(childProcess);
 }

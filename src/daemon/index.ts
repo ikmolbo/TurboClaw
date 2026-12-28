@@ -26,6 +26,7 @@ import { executePrompt, executePromptStreaming, type McpStatuses, type Streaming
 import { TelegramStreamer } from "../channels/telegram";
 import { Bots } from "../channels/bots";
 import { describeStep, History, type Run } from "../lib/history";
+import { stopCommands } from "../lib/processes";
 import { getOrCreateSessionId, readSessionId, writeSessionId } from "../lib/sessions";
 import { processTasksNonBlocking } from "../scheduler/index";
 import path from "path";
@@ -268,8 +269,17 @@ export async function handleMessage(
 
   // Heartbeat messages use non-streaming execution (no tool-call UI needed)
   if (message.sender === "heartbeat") {
-    const result = await executePrompt(workingDirectory, message.message, execOptions);
+    const result = await executePrompt(workingDirectory, message.message, {
+      ...execOptions,
+      onStart: (handle) => options?.activeExecutions?.set(agentId, { handle, sessionId }),
+    });
+    options?.activeExecutions?.delete(agentId);
     const output = result.output || "";
+    if (options?.interruptedAgents?.delete(agentId)) {
+      run?.end({ status: "stopped", reply: output });
+      logger.info("Heartbeat interrupted", { agentId });
+      return;
+    }
     let undelivered: string | undefined;
     // Strip ANSI escape codes and check if output is just HEARTBEAT_OK
     const cleaned = output.replace(/\x1B\[[0-9;]*[a-zA-Z]/g, "").trim();
@@ -438,8 +448,9 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
     const pausedFile = path.join(baseDir, "state", "stopped");
     let paused = Boolean(config.dashboard?.enabled) && fs.existsSync(pausedFile);
     let restarting = false;
-    const syncBots = () => (paused ? bots.stopAll() : bots.sync(config));
-    await syncBots();
+    let running = true;
+    // Telegram can take a long time to answer, so nothing that matters waits for this
+    const syncBots = () => bots.sync(() => (paused || !running ? null : config)).catch((error) => logger.error("Could not update the bots", error));
 
     // Pick up settings changes: the dashboard calls this after saving, and the
     // main loop calls it every minute for changes made any other way.
@@ -449,16 +460,16 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
         config = newConfig;
         logger.debug("Config reloaded");
       }
-      await syncBots();
+      void syncBots();
     };
 
     const activeExecutions = new Map<string, { handle: StreamingHandle; sessionId: string }>();
     const interruptedAgents = new Set<string>();
     const busyAgents = new Set<string>();
-    let running = true;
 
-    /** Stop what agents are doing, and wait a moment for them to say so. */
+    /** Stop what agents and jobs are doing, and wait a moment for them to say so. */
     const interruptAll = async () => {
+      stopCommands();
       const told = new Set<StreamingHandle>();
       // An agent can be busy a moment before it can be interrupted, so keep looking
       for (let i = 0; i < 50 && busyAgents.size > 0; i++) {
@@ -482,13 +493,13 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
         paused = true;
         // Before the bots, which are needed to tell people their request was interrupted
         await interruptAll();
-        await bots.stopAll();
+        void syncBots();
         logger.info("Stopped from the dashboard");
       },
       start: async () => {
         fs.rmSync(pausedFile, { force: true });
         paused = false;
-        await bots.sync(config);
+        void syncBots();
         logger.info("Started from the dashboard");
       },
       restart: () => {
@@ -500,18 +511,23 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
 
     // Loaded only when it is on: nothing else needs a web server
     let dashboard: import("../dashboard/server").Dashboard | undefined;
-    if (config.dashboard?.enabled) {
+    const openDashboard = async () => {
+      if (dashboard || !config.dashboard?.enabled) return;
       try {
         const { startDashboard } = await import("../dashboard/server");
         dashboard = startDashboard({ baseDir, configPath, tasksDir, queueDir, config: () => config, history, bots, reload: reloadConfig, power });
       } catch (error) {
-        logger.error("The dashboard could not start", error);
+        // Its address may not be ready yet, soon after the machine starts
+        logger.error("The dashboard could not start. Trying again in a minute", error);
       }
-    }
+    };
+    await openDashboard();
+    if (config.dashboard?.enabled) void syncBots();
+    else await syncBots();
 
     // If there is nothing to keep running for (no bots and no dashboard),
     // run one scheduler tick and return
-    if (bots.size === 0 && !dashboard) {
+    if (bots.size === 0 && !config.dashboard?.enabled) {
       await processTasksNonBlocking(tasksDir, queueDir, new Date(), config.env, { timezone: config.timezone, history });
       return;
     }
@@ -540,6 +556,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
         lastConfigReload = reloadNow;
         try {
           await reloadConfig();
+          await openDashboard();
         } catch (error) {
           logger.warn("Config reload failed, keeping previous config", { error });
         }
@@ -671,7 +688,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
       await Bun.sleep(POLL_INTERVAL_MS);
     }
 
-    if (restarting) await interruptAll();
+    await interruptAll();
     dashboard?.stop();
     await bots.stopAll();
 

@@ -191,7 +191,7 @@ cd dashboard && bun install && bun run build
 
 **Stop, Start and Restart** are at the bottom of the menu. *Stop* interrupts agents and turns off bots and jobs, but the dashboard keeps running so you can press *Start*. TurboClaw stays stopped until then, even after a reboot. `turboclaw stop` ends the whole program, dashboard included.
 
-**Undo.** Changes are recorded in `~/.turboclaw/versions` first, so they can be undone from Settings → Changes until the same files change again. Keys and bot tokens are the exception: they aren't recorded, and the dashboard only ever shows their last few characters.
+**Undo.** Changes are recorded in `~/.turboclaw/versions` first, so they can be undone from Settings → Changes until the same files change again. Replacing or deleting a key or bot token is the exception: it can't be undone, and it clears the older copies of the settings file, which had the old key in them. The dashboard only ever shows the last few characters of a saved key.
 
 ### Opening it from another device
 

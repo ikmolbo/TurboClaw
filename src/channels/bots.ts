@@ -32,6 +32,7 @@ function explain(error: unknown): string {
 }
 
 export class Bots {
+  private queue: Promise<unknown> = Promise.resolve();
   private running = new Map<string, Running>();
   private failed = new Map<string, { settings: string; at: number }>();
   readonly status = new Map<string, BotStatus>();
@@ -44,8 +45,27 @@ export class Bots {
     return this.running.get(agentId)?.bot;
   }
 
-  /** Match the running bots to the settings. Bots that failed are tried again every minute. */
-  async sync(config: Config): Promise<void> {
+  /**
+   * Match the running bots to the settings, or stop them all if there are none
+   * to match. Bots that failed are tried again every minute.
+   *
+   * Runs one at a time, or the same bot could be started twice, and asks for the
+   * settings only when its turn comes, so the last change always wins.
+   */
+  sync(settings: () => Config | null): Promise<void> {
+    const run = this.queue.then(() => {
+      const config = settings();
+      return config ? this.match(config) : this.stopRunning();
+    });
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  stopAll(): Promise<void> {
+    return this.sync(() => null);
+  }
+
+  private async match(config: Config): Promise<void> {
     const transcription = this.transcription(config);
     const wanted = new Map<string, { token: string; settings: string }>();
     for (const [agentId, agent] of Object.entries(config.agents)) {
@@ -70,7 +90,7 @@ export class Bots {
     }
   }
 
-  async stopAll(): Promise<void> {
+  private async stopRunning(): Promise<void> {
     await Promise.all([...this.running.keys()].map((id) => this.stop(id)));
   }
 
@@ -90,19 +110,26 @@ export class Bots {
       this.status.set(agentId, { error: explain(error) });
       logger.error("Telegram bot isn't running", { agentId, error: explain(error) });
     };
+    let bot: any;
+    let lost: { error: unknown } | undefined;
     try {
-      const bot = await startTelegramBot(token, agentId, transcription, allowedUsers, {
+      bot = await startTelegramBot(token, agentId, transcription, allowedUsers, {
         onStart: (username) => this.status.set(agentId, { username }),
         // It started, then lost its connection for good: forget it, so sync starts it again
         onStop: (error) => {
+          lost = { error };
           const current = this.running.get(agentId);
-          if (current?.settings !== settings) return;
+          if (!current || current.bot !== bot) return;
           current.stopSender();
           this.running.delete(agentId);
           fail(error);
         },
       });
       const stopSender = await startTelegramSender(bot, 1, token);
+      if (lost) {
+        stopSender();
+        throw lost.error;
+      }
       this.running.set(agentId, { bot, settings, stopSender });
       this.failed.delete(agentId);
       if (!this.status.get(agentId)?.username) this.status.set(agentId, {});

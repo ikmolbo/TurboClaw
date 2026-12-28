@@ -7,7 +7,7 @@ import path from "path";
  * The home folder can't be changed once a process is running, and these tests
  * must never see the real one, so they run in a process of their own.
  */
-test.each(["api", "power"])("dashboard: %s", async (suite) => {
+test.each(["api", "power", "bots"])("dashboard: %s", async (suite) => {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "turboclaw-dash-")));
   try {
     const proc = Bun.spawn([process.execPath, "test", path.join(import.meta.dir, `${suite}.suite.ts`)], {

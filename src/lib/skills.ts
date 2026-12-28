@@ -11,7 +11,7 @@ import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 import * as yaml from "yaml";
-import { hashText, lstatOrNull } from "./files";
+import { hashText, isInside, lstatOrNull } from "./files";
 
 export const BUILT_IN_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../skills");
 
@@ -105,7 +105,9 @@ export function agentSkills(workspace: string, shared: Skill[]): AgentSkill[] {
     const p = path.join(dir, name);
     const real = realOrNull(p);
     if (!real) return [{ name, path: p, state: "broken" }];
-    if (known.has(real)) return [{ name, path: p, state: "link" }];
+    // Only a link may ever be removed. A real folder can be shared too, if someone added
+    // this agent's own skills folder to skill_directories, but it is still the only copy.
+    if (known.has(real) && lstatOrNull(p)?.isSymbolicLink()) return [{ name, path: p, state: "link" }];
     return hasSkill(p) ? [{ name, path: p, state: "own" }] : [];
   });
 }
@@ -139,17 +141,52 @@ export function setAgentSkills(workspace: string, wanted: string[], shared: Skil
   }
 }
 
-/** A summary of everything in a folder, to tell whether two copies are the same. */
-export function folderHash(dir: string): string {
+/** Where a link inside a skill leads, if that is outside the skill and relative to it. */
+function leadsOutside(skillDir: string, link: string): string | null {
+  const target = fs.readlinkSync(link);
+  if (path.isAbsolute(target)) return null;
+  const full = path.resolve(path.dirname(link), target);
+  return isInside(skillDir, full) ? null : full;
+}
+
+/** Copy a skill. Links to things outside it are made absolute, so they still lead there. */
+export function copySkill(from: string, to: string): void {
+  fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+  const walk = (rel: string) => {
+    for (const entry of fs.readdirSync(path.join(from, rel), { withFileTypes: true })) {
+      const at = path.join(rel, entry.name);
+      if (entry.isDirectory()) walk(at);
+      if (!entry.isSymbolicLink()) continue;
+      const target = leadsOutside(from, path.join(from, at));
+      if (!target) continue;
+      fs.unlinkSync(path.join(to, at));
+      fs.symlinkSync(target, path.join(to, at));
+    }
+  };
+  walk("");
+}
+
+const hashes = new Map<string, { hash: string; at: number }>();
+
+/**
+ * A summary of everything in a folder, to tell whether two copies are the same.
+ * Reading it all is slow for a big skill, so an answer up to maxAgeMs old will do.
+ */
+export function folderHash(dir: string, maxAgeMs = 0): string {
+  const known = hashes.get(dir);
+  if (known && Date.now() - known.at < maxAgeMs) return known.hash;
   const lines: string[] = [];
   const walk = (at: string, rel: string) => {
-    for (const name of fs.readdirSync(at).sort()) {
-      if (name === ".DS_Store") continue;
-      const p = path.join(at, name);
-      if (fs.statSync(p).isDirectory()) walk(p, `${rel}${name}/`);
-      else lines.push(`${rel}${name}:${hashText(fs.readFileSync(p))}`);
+    for (const entry of fs.readdirSync(at, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (entry.name === ".DS_Store") continue;
+      const p = path.join(at, entry.name);
+      if (entry.isSymbolicLink()) lines.push(`${rel}${entry.name}:link:${leadsOutside(dir, p) ?? fs.readlinkSync(p)}`);
+      else if (entry.isDirectory()) walk(p, `${rel}${entry.name}/`);
+      else if (entry.isFile()) lines.push(`${rel}${entry.name}:${hashText(fs.readFileSync(p))}`);
     }
   };
   walk(dir, "");
-  return hashText(lines.join("\n"));
+  const hash = hashText(lines.join("\n"));
+  hashes.set(dir, { hash, at: Date.now() });
+  return hash;
 }

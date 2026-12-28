@@ -261,7 +261,7 @@ export class Api {
         name: s.name, folder: s.builtIn ? "" : unexpandPath(s.folder), about: s.about, builtIn: s.builtIn, hidden: s.hidden,
         usedBy: s.hidden ? [] : agents.filter((a) => a.skills.includes(s.name)).map((a) => a.id),
       })),
-      copies: this.copies(config, shared).map(({ options, ...c }) => ({ ...c, options: options.map((o) => ({ ...o, label: o.value === "shared" ? "The shared copy" : `${nameOf(o.value)}’s copy` })) })),
+      copies: this.copies(config, shared, 60_000).map(({ options, ...c }) => ({ ...c, options: options.map((o) => ({ ...o, label: o.value === "shared" ? "The shared copy" : `${nameOf(o.value)}’s copy` })) })),
       folders: [
         { path: unexpandPath(Skills.defaultSkillsDir()), kind: "default" as const, missing: false },
         ...config.skill_directories.map((f) => ({ path: unexpandPath(f), kind: "added" as const, missing: !fs.existsSync(f) })),
@@ -549,7 +549,7 @@ export class Api {
     if (!isOwn || holdsAnother) throw new UserError("Its folder is used for other things too, so it can’t be deleted here. You can still delete just the agent.");
   }
 
-  // ── Telegram bots. Tokens aren't copied anywhere, so these can't be undone. ──
+  // ── Telegram bots ─────────────────────────────────────────────────────────
 
   private async connectBot(id: string, token: string) {
     const config = await this.currentConfig();
@@ -566,7 +566,7 @@ export class Api {
       const refused = /401|404/.test((error as Error).message);
       throw new UserError(refused ? "Telegram doesn’t accept that token." : "Can’t reach Telegram. Try again in a moment.");
     }
-    await this.versions.alone(async () => editConfig(this.options.configPath, (doc) => setValue(doc, ["agents", id, "telegram", "bot_token"], token)));
+    await this.changeKey((doc) => setValue(doc, ["agents", id, "telegram", "bot_token"], token));
     logger.info("Connected Telegram bot", { agent: agent.name, username });
     await this.reload();
     return { username };
@@ -574,7 +574,7 @@ export class Api {
 
   private async disconnectBot(id: string) {
     this.agent(await this.currentConfig(), id);
-    await this.versions.alone(async () => editConfig(this.options.configPath, (doc) => doc.deleteIn(["agents", id, "telegram"])));
+    await this.changeKey((doc) => doc.deleteIn(["agents", id, "telegram"]));
     await this.reload();
   }
 
@@ -727,6 +727,8 @@ export class Api {
     const folder = this.homeFolder(p);
     if (!fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new UserError("That folder doesn’t exist.");
     if ([Skills.defaultSkillsDir(), ...config.skill_directories].some((f) => real(f) === real(folder))) throw new UserError("That folder is already added.");
+    const owner = Object.values(config.agents).find((a) => isInside(real(Skills.agentSkillsDir(a.working_directory)), real(folder)));
+    if (owner) throw new UserError(`That’s ${owner.name}’s own folder. To let other agents use the skills in it, share them from the Skills page.`);
     if (Skills.hasSkill(folder)) throw new UserError("That folder is a single skill. Choose the folder it’s in.");
     return this.changeSettings(`Added the folder ${unexpandPath(folder)}`, (doc) => setValue(doc, ["skill_directories"], [...config.skill_directories.map(unexpandPath), unexpandPath(folder)]));
   }
@@ -741,11 +743,12 @@ export class Api {
   }
 
   /** Skills sitting in agents' own folders, with the different versions of each. */
-  private copies(config: Config, shared: Skills.Skill[]) {
+  private copies(config: Config, shared: Skills.Skill[], maxAgeMs = 0) {
+    const sharedPaths = new Set(shared.map((s) => real(s.path)));
     const byName = new Map<string, { agent: string; path: string }[]>();
     for (const [agent, a] of Object.entries(config.agents)) {
       for (const s of Skills.agentSkills(a.working_directory, shared)) {
-        if (s.state === "own" && !lstatOrNull(s.path)!.isSymbolicLink()) byName.set(s.name, [...(byName.get(s.name) ?? []), { agent, path: s.path }]);
+        if (s.state === "own" && !lstatOrNull(s.path)!.isSymbolicLink() && !sharedPaths.has(real(s.path))) byName.set(s.name, [...(byName.get(s.name) ?? []), { agent, path: s.path }]);
       }
     }
     return [...byName].map(([name, places]) => {
@@ -755,7 +758,15 @@ export class Api {
       if (sharedCopy?.builtIn) return { name, agents, options: [{ value: "shared", changed: 0 }] };
       const seen = new Set<string>();
       const options = [...(sharedCopy ? [{ value: "shared", path: sharedCopy.path }] : []), ...places.map((p) => ({ value: p.agent, path: p.path }))]
-        .filter((o) => { const hash = Skills.folderHash(o.path); return !seen.has(hash) && seen.add(hash); })
+        .filter((o) => {
+          let hash: string;
+          try {
+            hash = Skills.folderHash(o.path, maxAgeMs);
+          } catch {
+            hash = o.path; // Part of it can't be read, so it can't be called the same as another
+          }
+          return !seen.has(hash) && seen.add(hash);
+        })
         .map((o) => ({ value: o.value, changed: fs.statSync(path.join(o.path, "SKILL.md")).mtimeMs }));
       return { name, agents, options };
     });
@@ -780,7 +791,7 @@ export class Api {
         if (c.pick !== "shared") {
           fs.rmSync(dest, { recursive: true, force: true });
           fs.mkdirSync(path.dirname(dest), { recursive: true });
-          fs.cpSync(own(c.pick, c.name), dest, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+          Skills.copySkill(own(c.pick, c.name), dest);
         }
         for (const agent of c.agents) {
           fs.rmSync(own(agent, c.name), { recursive: true });
@@ -1017,7 +1028,17 @@ export class Api {
     return { undo };
   }
 
-  /** Keys aren't kept anywhere else once replaced, so these two can't be undone. */
+  /**
+   * Change or delete a saved key. This can't be undone, and the older copies of
+   * the settings file kept for undoing go too, as they have the old key in them.
+   */
+  private changeKey(change: Parameters<typeof editConfig>[1]): Promise<void> {
+    return this.versions.alone(async () => {
+      editConfig(this.options.configPath, change);
+      this.versions.forget(real(this.options.configPath));
+    });
+  }
+
   private async saveKey(body: any) {
     const config = await this.currentConfig();
     const name = text(body.name).trim();
@@ -1030,11 +1051,11 @@ export class Api {
       if (!value && !Object.hasOwn(config.providers, name) && !text(body.url)) throw new UserError("Enter a key.");
       if (text(body.url) && !/^https?:\/\//.test(text(body.url))) throw new UserError("Enter a full web address, starting with https://.");
     }
-    await this.versions.alone(async () => editConfig(this.options.configPath, (doc) => {
+    await this.changeKey((doc) => {
       if (body.kind === "env") return setValue(doc, ["env", name], value);
       if (value) setValue(doc, ["providers", name, "api_key"], value);
       if (text(body.url)) setValue(doc, ["providers", name, "base_url"], text(body.url).trim());
-    }));
+    });
     await this.reload();
   }
 
@@ -1044,7 +1065,7 @@ export class Api {
       const users = [...Object.values(config.agents).filter((a) => a.provider === name).map((a) => a.name), ...(config.transcription?.provider === name ? ["Voice messages"] : [])];
       if (users.length) throw new UserError(`${users.join(" and ")} still use${users.length === 1 ? "s" : ""} it.`);
     }
-    await this.versions.alone(async () => editConfig(this.options.configPath, (doc) => doc.deleteIn([kind === "env" ? "env" : "providers", name])));
+    await this.changeKey((doc) => doc.deleteIn([kind === "env" ? "env" : "providers", name]));
     await this.reload();
   }
 

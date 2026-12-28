@@ -13,10 +13,10 @@ One process, the daemon (`src/daemon/index.ts`), does everything. Once a second 
 
 ## Rules that are easy to break
 
-- **Nothing may take the daemon down.** An error in one agent, bot, job or reply must be caught and reported, because an unhandled rejection stops every agent.
+- **Nothing may take the daemon down.** An error in one agent, bot, job or reply must be caught and reported, because an unhandled rejection stops every agent. The main loop must not wait for Telegram, or for anything else that can hang.
 - **Change `config.yaml` with `editConfig`** (`src/config/edit.ts`). It keeps people's comments, and refuses to save something invalid.
 - **Write files with `writeFileAtomic`** (`src/lib/files.ts`), so a crash never leaves half a file.
-- **Dashboard changes go through `Versions.change`** (`src/lib/versions.ts`), so they can be undone. Keys and bot tokens are the exception: they must never be copied there.
+- **Dashboard changes go through `Versions.change`** (`src/lib/versions.ts`), so they can be undone. Those copies include `config.yaml` with its keys, so changing or deleting a key goes through `changeKey` in `src/dashboard/api.ts`, which clears them.
 - **Never return or log a key.** The API only gives the last few characters (`src/dashboard/secrets.ts`).
 - **Skills are linked, never copied**, into an agent's `.claude/skills`.
 - **A job's check** exits 0 to run the job, 1 for nothing to do, and anything else means the check is broken.

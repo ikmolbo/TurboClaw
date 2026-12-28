@@ -590,7 +590,7 @@ export async function startTelegramBot(
   await bot.api.setMyCommands([
     { command: "reset", description: "Reset context for an agent" },
     { command: "interrupt", description: "Interrupt agent" },
-  ]);
+  ], undefined, AbortSignal.timeout(10_000) as any);
 
   // Handle /reset command
   bot.command("reset", async (ctx: Context) => {
