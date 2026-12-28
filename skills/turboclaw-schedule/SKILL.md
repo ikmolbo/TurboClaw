@@ -5,7 +5,7 @@ description: "Create, list, enable, disable, and remove scheduled (cron) tasks f
 
 # Schedule Skill
 
-Manage cron-based scheduled tasks using the TurboClaw CLI. Tasks are stored as YAML files and automatically processed by the daemon's built-in scheduler (every 30 seconds). Supports multiple action types including agent messages, heartbeats, cleanup operations, and shell commands.
+Manage cron-based scheduled tasks using the TurboClaw CLI. Tasks are stored as YAML files and automatically processed by the daemon's built-in scheduler (every 30 seconds). It can send an agent a message, trigger its heartbeat, or run a shell command.
 
 **No system cron setup required** - the daemon handles everything!
 
@@ -27,7 +27,6 @@ This launches an interactive wizard that prompts for:
 - **Action type** — Choose from:
   - `agent-message` — Send a message to an agent
   - `heartbeat` — Trigger an agent heartbeat
-  - `cleanup` — Run cleanup tasks (files or chats)
   - `command` — Run a shell command (like traditional cron)
 - **Agent ID** — Target agent (for agent-message and heartbeat)
 - **Message** — Task context/prompt (for agent-message only)
@@ -42,11 +41,24 @@ turboclaw schedule add --name <name> --cron <expr> --action <type> [options]
 Flags:
 - `--name <name>` — Task name
 - `--cron <expr>` — 5-field cron expression
-- `--action <type>` — One of: `agent-message`, `heartbeat`, `cleanup`, `command`
+- `--action <type>` — One of: `agent-message`, `heartbeat`, `command`
 - `--agent <id>` — Target agent ID (for `agent-message`, `heartbeat`)
 - `--message <text>` — Message text (for `agent-message`)
 - `--command <cmd>` — Shell command to run (for `command`)
 - `--condition <cmd>` — Optional shell command; task only runs if exit code is 0
+- `--reply-to <chat>` — Who gets the agent's answer on Telegram. Leave it out to send it to your person. Use `none` to keep it in the activity record only
+
+Times are in the time zone from the settings. The command prints when the task will next run and who will get the answer: check both, and tell your person.
+
+### Reminders
+
+The agent gets the message in a new session, and what it answers is what your person receives. So write what it should do, not the reminder itself:
+
+```bash
+turboclaw schedule add --name "Lock the workshop" --cron "0 16 * * 5" --action agent-message --agent <your-agent-id> --message "Remind your person to lock the workshop. Answer with just the reminder."
+```
+
+If the answer won't reach anyone, for example because you have no Telegram bot, say so rather than promising a reminder.
 
 Examples:
 
@@ -184,17 +196,6 @@ turboclaw schedule add
 # Command: bun run scripts/backup-db.ts
 ```
 
-### Daily log cleanup
-
-```bash
-turboclaw schedule add
-# When prompted:
-# Task name: Log Cleanup
-# Schedule: 0 3 * * *
-# Action type: cleanup
-# Cleanup type: files
-```
-
 ### List and manage
 
 ```bash
@@ -214,11 +215,10 @@ turboclaw schedule remove "Daily Report"
 ## How it works
 
 - Schedules are stored as YAML files in `~/.turboclaw/tasks/`
-- A system cron job runs `tick.ts` every minute to check for due tasks
+- TurboClaw checks for due tasks every 30 seconds
 - When a task is due, the action is executed:
   - `agent-message` — sends message to the specified agent
   - `heartbeat` — triggers agent heartbeat
-  - `cleanup` — runs cleanup operations
   - `command` — executes the shell command
 - Tasks track their last run time and can be enabled/disabled
 - The scheduler validates all tasks using Zod schemas
@@ -234,6 +234,7 @@ action:
   type: agent-message
   agent: analyst
   message: Generate the daily metrics report
+  replyTo: '123456789'
 enabled: true
 lastRun: '2026-02-17T09:00:00.000Z'
 ```
@@ -251,5 +252,4 @@ lastRun: '2026-02-17T02:00:00.000Z'
 Action types:
 - `agent-message` — requires `agent` and `message` fields
 - `heartbeat` — requires `agent` field
-- `cleanup` — requires `cleanupType` field (`files` or `chats`)
 - `command` — requires `command` field (shell command string)

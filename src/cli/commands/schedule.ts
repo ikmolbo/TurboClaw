@@ -28,6 +28,19 @@ function parseFlags(args: string[]): Record<string, string> {
 }
 
 /**
+ * Who gets an agent's answer on Telegram: whoever was asked for, or else its
+ * person. Null, with why, if nobody can.
+ */
+function answerTo(agentId: string | undefined, asked: string | undefined, config?: Config): { chat: string | null; why?: string } {
+  if (asked === "none") return { chat: null, why: "you asked for that" };
+  if (asked) return { chat: asked };
+  const agent = agentId ? config?.agents?.[agentId] : undefined;
+  if (!agent?.telegram) return { chat: null, why: `${agentId} has no Telegram bot` };
+  const chat = agent.heartbeat?.telegram_chat_id ?? config?.allowed_users?.[0];
+  return chat ? { chat: String(chat) } : { chat: null, why: "there are no allowed_users in the settings" };
+}
+
+/**
  * List all scheduled tasks
  */
 export async function listSchedules(tasksDir: string = DEFAULT_TASKS_DIR, timezone = "UTC"): Promise<() => void> {
@@ -113,6 +126,8 @@ export async function addSchedule(tasksDir: string = DEFAULT_TASKS_DIR, args?: s
   // Non-interactive mode: args must contain --name flag
   if (args && args.includes("--name")) {
     const parsed = parseFlags(args);
+    const isForAgent = parsed.action === "agent-message" || parsed.action === "heartbeat";
+    const answer = isForAgent ? answerTo(parsed.agent, parsed["reply-to"] ?? parsed.replyTo, config) : null;
 
     const task: Task = {
       name: parsed.name,
@@ -123,16 +138,29 @@ export async function addSchedule(tasksDir: string = DEFAULT_TASKS_DIR, args?: s
         ...(parsed.message && { message: parsed.message }),
         ...(parsed.command && { command: parsed.command }),
         ...(parsed.condition && { condition: parsed.condition }),
-        ...(parsed.replyTo && { replyTo: parsed.replyTo }),
-      },
+        ...(answer?.chat && { replyTo: answer.chat }),
+      } as Task["action"],
       enabled: true,
     };
+
+    const checked = validateTask(task);
+    if (!checked.success) throw new Error(`The task wasn't created. ${checked.error}`);
+    if (isForAgent && config && !config.agents[parsed.agent!]) throw new Error(`The task wasn't created. There is no agent called ${parsed.agent}.`);
+    const timezone = config?.timezone ?? "UTC";
+    let next: Date;
+    try {
+      next = getNextRunTime(task.schedule, new Date(), timezone);
+    } catch {
+      throw new Error(`The task wasn't created. "${task.schedule}" isn't a schedule. For 9:00 on weekdays, use "0 9 * * 1-5".`);
+    }
 
     // Generate filename
     const filename = task.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".yaml";
     const filepath = path.join(tasksDir, filename);
     await saveTask(filepath, task);
     console.log(`Task created: ${filepath}`);
+    console.log(`Next run: ${new Intl.DateTimeFormat("en-GB", { timeZone: timezone, dateStyle: "full", timeStyle: "short" }).format(next)} (${timezone})`);
+    if (answer) console.log(answer.chat ? `${parsed.agent}'s answer will be sent on Telegram to ${answer.chat}` : `${parsed.agent}'s answer won't be sent to anyone, because ${answer.why}. It will only be in the activity record.`);
     return;
   }
 

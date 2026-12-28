@@ -107,6 +107,33 @@ describe("addSchedule(tasksDir, args) — non-interactive mode", () => {
     expect(files.length).toBeGreaterThanOrEqual(1);
   });
 
+  describe("who gets the answer", () => {
+    const settings = (telegram: boolean): any => ({ allowed_users: [42, 7], timezone: "Europe/London", agents: { coder: { name: "Coder", ...(telegram && { telegram: { bot_token: "1:x" } }) } } });
+    const replyTo = async (config: any, ...more: string[]) => {
+      await addSchedule(tasksDir, [...nonInteractiveArgs, ...more], config);
+      return yaml.parse(await Bun.file(join(tasksDir, "daily-report.yaml")).text()).action.replyTo;
+    };
+
+    it("is the agent's person, unless told otherwise", async () => {
+      expect(await replyTo(settings(true))).toBe("42");
+      expect(await replyTo(settings(true), "--reply-to", "7")).toBe("7");
+      expect(await replyTo(settings(true), "--replyTo", "7")).toBe("7");
+      expect(await replyTo(settings(true), "--reply-to", "none")).toBeUndefined();
+    });
+
+    it("is nobody without a bot to send it", async () => {
+      expect(await replyTo(settings(false))).toBeUndefined();
+    });
+
+    it("refuses what could never run", async () => {
+      const swap = (flag: string, value: string) => nonInteractiveArgs.map((v, i) => (nonInteractiveArgs[i - 1] === flag ? value : v));
+      for (const [args, said] of [[swap("--cron", "every day"), "isn't a schedule"], [swap("--agent", "nobody"), "no agent called nobody"], [swap("--action", "cleanup"), "wasn't created"]] as const) {
+        await expect(addSchedule(tasksDir, args, settings(true))).rejects.toThrow(said);
+      }
+      expect(readdirSync(tasksDir)).toEqual([]);
+    });
+  });
+
   it("the created YAML file contains correct name field", async () => {
     await addSchedule(tasksDir, nonInteractiveArgs);
 
