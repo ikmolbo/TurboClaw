@@ -99,7 +99,7 @@ function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], files
     context += `\n\nAttachments people send you are saved in ${filesDir}. Keep other files you download or make there too, unless your instructions give them another place. Name them yyyymmdd-lowercase-filename.ext, such as ${format(new Date(), "yyyyMMdd")}-sales-report.pdf, starting with the date you save them.`;
   }
   if (hasGoals) {
-    context += "\n\nFor work that will go on for days or weeks, keep a goal, so that each session carries on where the last one stopped. Before you set one up, run: turboclaw goal help";
+    context += "\n\nFor work that will go on for days or weeks, keep a goal, so that each session carries on where the last one stopped. Before you set one up, use the turboclaw-goals skill, which starts by interviewing your person, one question at a time";
   }
   if (folders.length > 0) {
     context += "\n\nBesides your working directory, you can use these folders. If one has an AGENTS.md or CLAUDE.md, read it before working there.";

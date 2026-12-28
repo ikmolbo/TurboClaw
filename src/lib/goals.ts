@@ -395,7 +395,7 @@ export class Goals extends Store {
 
     const parts = [`Where your long-term goals stand on ${shortDay(this.today())}, from TurboClaw's records. Go by this rather than what you remember.`];
     for (const goal of active) parts.push(this.briefOne(goal, agent, active.length));
-    if (quiet.length) parts.push(quiet.map((g) => `G${g.id} ${g.title}: ${g.status === "draft" ? "not agreed yet, so don't start on it" : "paused, so leave it"}.`).join("\n"));
+    if (quiet.length) parts.push(quiet.map((g) => `G${g.id} ${g.title}: ${g.status === "draft" ? `not agreed yet, so don't start on it. When your person brings it up, load the turboclaw-goals skill and carry on interviewing them: turboclaw goal show G${g.id} has the answers so far, so ask the next question that isn't settled, one at a time, until you can say it all back and they agree` : "paused, so leave it"}.`).join("\n"));
     if (active.length) {
       parts.push([
         "If you've been asked about something else, do that: this is only for when you work on a goal.",
