@@ -1,6 +1,6 @@
 # TurboClaw Bundled Skills
 
-These skills are automatically installed on every agent created with TurboClaw. They provide essential functionality tightly integrated with the TurboClaw system.
+These skills are automatically installed on every agent. Agents that were made before one was added get it when TurboClaw next starts. They provide essential functionality tightly integrated with the TurboClaw system.
 
 ## Bundled Skills
 
@@ -29,11 +29,17 @@ View and manage scheduled tasks from within an agent. Allows agents to:
 
 See: [turboclaw-schedule/SKILL.md](./turboclaw-schedule/SKILL.md)
 
+### turboclaw-goals
+Plan work that goes on for days or weeks, and carry on with it each session. It covers when to use a goal; `turboclaw goal help` covers how.
+
+See: [turboclaw-goals/SKILL.md](./turboclaw-goals/SKILL.md)
+
 ## Why These Are Bundled
 
 These skills are tightly coupled to TurboClaw's core functionality:
 - **Memory** - Essential for long-running agents to maintain context
 - **Send User Message** - Core communication infrastructure
+- **Goals** - Keeps long-term work on track between sessions
 - **Schedule** - Integration with TurboClaw's scheduling system
 
 By bundling them, we ensure:

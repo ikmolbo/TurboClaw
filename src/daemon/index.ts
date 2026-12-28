@@ -28,6 +28,7 @@ import { Bots } from "../channels/bots";
 import { Goals, goalOfJob, goalsFile, noteSession } from "../lib/goals";
 import { describeStep, History, type Run } from "../lib/history";
 import { stopCommands } from "../lib/processes";
+import { addBuiltInSkills } from "../lib/skills";
 import { getOrCreateSessionId, readSessionId, writeSessionId } from "../lib/sessions";
 import { processTasksNonBlocking } from "../scheduler/index";
 import path from "path";
@@ -453,6 +454,15 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
 
     // Initialize queue directories
     await initializeQueue(queueDir);
+
+    for (const [agentId, agent] of Object.entries(config.agents)) {
+      try {
+        const added = addBuiltInSkills(agent.working_directory);
+        if (added.length) logger.info("Gave an agent new built-in skills", { agentId, skills: added });
+      } catch (error) {
+        logger.error("Could not give an agent the built-in skills", { agentId, error });
+      }
+    }
 
     const history = new History(path.join(baseDir, "history"), () => config.history_days);
     const goals = new Goals(goalsFile(baseDir), () => config.timezone);

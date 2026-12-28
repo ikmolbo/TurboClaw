@@ -333,10 +333,11 @@ Compatible with OpenAI, Groq, Mistral (Voxtral), and any OpenAI-compatible trans
 
 Skills are Claude Code skill files. Keep yours in `~/.turboclaw/skills`, or in any folder listed under `skill_directories`. If `~/.turboclaw/skills` is empty, new skills go in the first folder listed. An agent uses a skill through a link in its own `.claude/skills/` directory, so there is one copy of each, and an edit reaches every agent that uses it. If two folders have a skill with the same name, only one can be used; the dashboard shows which.
 
-Bundled skills, which every new agent gets:
+Bundled skills, which every agent gets, including any added later:
 
 - `turboclaw-memory` — Daily logging, consolidation, and recall. Supports both shared and isolated memory modes.
 - `turboclaw-send-user-message` — Send a message back to the user via Telegram
+- `turboclaw-goals` — Plan long-term work and carry on with it each session
 - `turboclaw-schedule` — View and manage scheduled tasks from within a conversation
 
 See `skills/README.md` for adding custom skills.

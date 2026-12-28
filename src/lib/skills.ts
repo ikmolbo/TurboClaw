@@ -129,6 +129,17 @@ export function linkSkill(skillPath: string, workspace: string): void {
 }
 
 /**
+ * Give an agent any built-in skills it doesn't have, such as one added since it
+ * was made. Whatever is already there under that name is left alone.
+ */
+export function addBuiltInSkills(workspace: string): string[] {
+  if (!fs.existsSync(workspace)) return [];
+  const missing = skillsIn(BUILT_IN_DIR).filter((name) => !lstatOrNull(path.join(agentSkillsDir(workspace), name)));
+  for (const name of missing) linkSkill(path.join(BUILT_IN_DIR, name), workspace);
+  return missing;
+}
+
+/**
  * Give an agent exactly these shared skills. Only links are added or removed:
  * a skill that lives in the agent's own folder is never touched.
  */

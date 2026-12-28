@@ -380,7 +380,7 @@ export async function interactiveCreateAgent(config: Config, configPath: string)
 
   // Note about bundled skills
   prompts.note(
-    "Essential TurboClaw skills (memory, turboclaw-send-user-message, schedule, skill-creator, imagegen) are automatically installed.",
+    "Essential TurboClaw skills (memory, goals, turboclaw-send-user-message, schedule, skill-creator, imagegen) are automatically installed.",
     "Bundled Skills"
   );
 
