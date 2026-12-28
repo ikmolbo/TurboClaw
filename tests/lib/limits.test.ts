@@ -2,30 +2,57 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { HeldMessages, PlanUsage, Told, windowName, estimateCost, isFromPerson, isUsageLimit, limitsOf, reachedLimit, usedToday } from "../../src/lib/limits";
+import { isSameAccount, parseUsage } from "../../src/agents/plan";
+import { HeldMessages, PlanUsage, Told, windowName, estimateCost, isCharged, isFromPerson, isUsageLimit, limitsOf, reachedLimit, usedToday } from "../../src/lib/limits";
 
 const now = Date.parse("2027-01-04T15:00:00Z");
 const run = (agentId: string, cost: number | undefined, more: object = {}): any => ({ kind: "run", id: "x", agentId, source: "job", startedAt: now - 60_000, endedAt: now, status: "ok", title: "", tokens: 0, cost, ...more });
-const config = (limits: object = {}): any => ({ timezone: "UTC", limits, agents: { sam: { name: "Sam" }, roger: { name: "Roger" } } });
+const config = (limits: object = {}, more: object = {}): any => ({ timezone: "UTC", limits, providers: { groq: { api_key: "k" }, anthropic: {} }, agents: { sam: { name: "Sam", provider: "groq" }, roger: { name: "Roger", provider: "groq" }, ann: { name: "Ann", provider: "anthropic" } }, ...more });
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "turboclaw-limits-")); });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 test("only today counts, in the person's time zone", () => {
   const entries = [run("sam", 2), run("sam", 3, { startedAt: now - 20 * 3_600_000 }), run("roger", 1), { kind: "check", id: "c", agentId: "sam", at: now }] as any[];
-  const used = usedToday(entries, "UTC", now);
+  const used = usedToday(entries, config(), now);
   expect(used.cost).toBe(3);
   expect(used.agents.get("sam")).toEqual({ cost: 2, woken: 1 });
   // It was already this day in Auckland
-  expect(usedToday(entries, "Pacific/Auckland", now).cost).toBe(3 + 0);
-  expect(usedToday([run("sam", 1, { startedAt: now - 5 * 3_600_000 })], "Pacific/Auckland", now).cost).toBe(0);
+  expect(usedToday(entries, config({}, { timezone: "Pacific/Auckland" }), now).cost).toBe(3 + 0);
+  expect(usedToday([run("sam", 1, { startedAt: now - 5 * 3_600_000 })], config({}, { timezone: "Pacific/Auckland" }), now).cost).toBe(0);
 });
 
 test("a cost that isn't known is worked out, on the high side", () => {
   const usage = { input: 1_000_000, output: 1_000_000, cacheWrite: 0, cacheRead: 1_000_000 };
   expect(estimateCost(usage)).toBe(30.5);
-  expect(usedToday([run("sam", undefined, { usage })], "UTC", now).cost).toBe(30.5);
+  expect(usedToday([run("sam", undefined, { usage })], config(), now).cost).toBe(30.5);
   expect(estimateCost(undefined)).toBe(0);
+});
+
+test("a subscription has no limits in dollars", () => {
+  expect([isCharged(config(), "ann"), isCharged(config(), "sam"), isCharged(config({}, { env: { ANTHROPIC_API_KEY: "k" } }), "ann")]).toEqual([false, true, true]);
+  expect(isCharged({ ...config(), providers: { anthropic: { api_key: "k" } } }, "ann")).toBe(true);
+  expect(usedToday([run("ann", 500), run("sam", 1)], config(), now).cost).toBe(1);
+  expect(reachedLimit([run("ann", 500)], config(), "ann", now)).toBeNull();
+  // Nor is it stopped by what others are charged
+  expect(reachedLimit([run("sam", 50)], config(), "ann", now)).toBeNull();
+  expect(reachedLimit([run("ann", 0)], config({ agent_daily_sessions: 1 }), "ann", now)?.why).toContain("woken 1 times");
+});
+
+test("reads how much of a plan is used from what Claude Code says", () => {
+  const at = Date.parse("2026-12-28T12:00:00Z");
+  const said = (session: string, week = "6% used · day 2 of 7 · resets Jan 2, 2027, 4pm (Europe/London)") => `You are currently using your subscription to power your Claude Code usage\n\nCurrent session: ${session}\nCurrent week (all models): ${week}\nCurrent week (Fable): 99% used · resets Jan 2, 2027, 4pm (Europe/London)\n`;
+  const read = (text: string) => parseUsage(text, at).map((w) => [w.name, w.percent, new Date(w.resetsAt).toISOString()]);
+  expect(read(said("2% used · resets Dec 28, 4:40pm (Europe/London)"))).toEqual([["5-hour", 2, "2026-12-28T16:40:00.000Z"], ["weekly", 6, "2027-01-02T16:00:00.000Z"]]);
+  expect(read(said("91.5% used · resets 9am (America/New_York)"))[0]).toEqual(["5-hour", 91.5, "2026-12-28T14:00:00.000Z"]);
+  expect(read(said("5% used · resets 1am (Europe/London)"))[0]![2]).toBe("2026-12-29T01:00:00.000Z");
+  expect(read(said("5% used · resets Jan 1, 2am (Europe/Paris)"))[0]![2]).toBe("2027-01-01T01:00:00.000Z");
+  // In words we don't know, it still counts for a while
+  expect(read(said("93% used · back shortly"))[0]).toEqual(["5-hour", 93, "2026-12-28T12:15:00.000Z"]);
+  expect(read("You are currently using an API key")).toEqual([]);
+
+  const weekly = (resetsAt: number) => [{ name: "5-hour", percent: 1, resetsAt: 1 }, { name: "weekly", percent: 1, resetsAt }];
+  expect([isSameAccount(weekly(at), weekly(at + 60_000)), isSameAccount(weekly(at), weekly(at + 3_600_000)), isSameAccount(weekly(at), [])]).toEqual([true, false, false]);
 });
 
 test("each limit holds, and says which", () => {

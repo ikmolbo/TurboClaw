@@ -32,15 +32,17 @@
 	const zones = $derived([...new Set(['Europe/London', 'UTC', local, form.timezone])].map((z) => ({ value: z, label: zoneName(z) })));
 	const days = $derived([...new Set(['30', '90', '365', form.historyDays])].map((d) => ({ value: d, label: d === '365' ? '1 year' : `${d} days` })));
 
-	const limits: { key: keyof Limits; label: string; about: string }[] = [
-		{ key: 'session_cost', label: 'One session, in dollars', about: 'It stops there, and you can tell it to carry on.' },
-		{ key: 'agent_daily_cost', label: 'One agent in a day, in dollars', about: '' },
-		{ key: 'daily_cost', label: 'All agents in a day, in dollars', about: '' },
-		{ key: 'plan_percent', label: 'How much of a plan to use, in percent', about: 'Of its 5-hour or weekly allowance. After that, only agents marked as important start work by themselves.' },
+	const limits = $derived<{ key: keyof Limits; label: string; about: string }[]>([
+		{ key: 'plan_percent', label: 'How much of your plan to use, in percent', about: 'Of its 5-hour or weekly allowance. After that, only agents marked as important start work by themselves.' },
 		{ key: 'session_minutes', label: 'One session, in minutes', about: 'For work you aren’t waiting for.' },
 		{ key: 'agent_daily_sessions', label: 'Times an agent may be woken in a day', about: '' },
-		{ key: 'goal_daily_wakes', label: 'Times agents may be woken for one goal or task in a day', about: 'Stops them passing work back and forth.' }
-	];
+		{ key: 'goal_daily_wakes', label: 'Times agents may be woken for one goal or task in a day', about: 'Stops them passing work back and forth.' },
+		...(s.used.isCharged ? [
+			{ key: 'session_cost' as const, label: 'One session, in dollars', about: 'It stops there, and you can tell it to carry on.' },
+			{ key: 'agent_daily_cost' as const, label: 'One agent in a day, in dollars', about: '' },
+			{ key: 'daily_cost' as const, label: 'All agents in a day, in dollars', about: '' }
+		] : [])
+	]);
 
 	function reset() {
 		form = read();
@@ -114,7 +116,7 @@
 				{/if}
 				<Field.FieldSet>
 					<Field.FieldLegend>Limits</Field.FieldLegend>
-					<Field.FieldDescription>At a daily limit, work that agents start by themselves waits until tomorrow. You can still message them. Costs are what the tokens would come to at API prices, so a subscription isn’t charged them.</Field.FieldDescription>
+					<Field.FieldDescription>At a limit, work that agents start by themselves waits. You can still message them.{#if s.used.isCharged} Limits in dollars are only for agents whose provider charges for what they use, not for a subscription.{/if}</Field.FieldDescription>
 					<div class="grid gap-4 sm:grid-cols-2">
 						{#each limits as l (l.key)}<Field.Field><Field.FieldLabel for={l.key}>{l.label}</Field.FieldLabel><Input id={l.key} type="number" min="0" step="any" bind:value={() => form.limits[l.key], (v) => (form.limits[l.key] = String(v))} />{#if l.about}<Field.FieldDescription>{l.about}</Field.FieldDescription>{/if}</Field.Field>{/each}
 					</div>

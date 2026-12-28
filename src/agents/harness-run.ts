@@ -14,8 +14,8 @@ export interface HarnessRun {
   providerName: string;
   provider?: Config["providers"][string];
   model: string;
-  /** What it may cost, and what to say if it gets there. */
-  maxCost: { dollars: number; message: string };
+  /** What it may cost, if it's charged for, and what to say if it gets there. */
+  maxCost?: { dollars: number; message: string };
   options: ExecuteOptions;
   callbacks: StreamingCallbacks;
 }

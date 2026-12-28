@@ -590,6 +590,7 @@ test("undo refuses when something newer would be lost", async () => {
 });
 
 test("limits can be changed, and only what differs from the default is written", async () => {
+  fs.writeFileSync(configPath, read(configPath).replace("provider: anthropic\n    model: opus", "provider: groq\n    model: opus"));
   const s = await state();
   expect(s.settings.limits).toMatchObject({ session_cost: 5, daily_cost: 40 });
   const save = async (limits: object) => (await call("PUT", "settings", { ...s.settings, timezone: s.timezone, limits: { ...s.settings.limits, ...limits } })).status;
@@ -602,7 +603,7 @@ test("limits can be changed, and only what differs from the default is written",
 
   history.start({ agentId: "sam", source: "job", request: "x" }).end({ status: "ok", cost: 13 });
   const after = await state();
-  expect(after.used).toEqual({ total: 13, agents: { sam: 13 } });
+  expect(after.used).toEqual({ isCharged: true, total: 13, agents: { sam: 13 } });
   expect(after.problems[0]).toMatchObject({ title: "Your agents have reached today’s limit", page: "settings" });
 });
 

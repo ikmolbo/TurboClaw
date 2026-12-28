@@ -332,18 +332,19 @@ Agents can wake each other and work while you're asleep, so there are limits on 
 
 ```yaml
 limits:                       # these are the defaults, and can be changed in the dashboard
-  session_cost: 5             # dollars. A session stops there, and can be told to carry on
+  plan_percent: 90            # how much of a plan's 5-hour or weekly allowance to use
   session_minutes: 60         # for a session that nobody is waiting for
-  agent_daily_cost: 15
-  daily_cost: 40              # all agents together
   agent_daily_sessions: 100   # how often one agent may be woken
   goal_daily_wakes: 20        # how often agents may be woken for one goal or task
-  plan_percent: 90            # how much of a plan's 5-hour or weekly allowance to use
+  # Only for a provider that charges for what you use, such as with an API key:
+  session_cost: 5             # dollars. A session stops there, and can be told to carry on
+  agent_daily_cost: 15
+  daily_cost: 40              # all agents together
 ```
 
-If your account has a plan, Claude Code and Codex say how much of its allowance is used, and the dashboard shows it. Past `plan_percent`, only agents with `important: true` start work by themselves until the allowance starts again. That leaves some for them, and for you. An important agent also isn't stopped by what the others have used in a day. It's only heard about when an agent runs, so anything else you do on the same account shows up a little later.
+**With a subscription**, what counts is how much of its allowance is used. TurboClaw asks Claude Code every five minutes, which uses no tokens, and the dashboard shows it. Past `plan_percent`, only agents with `important: true` start work by themselves until the allowance starts again. Five percent later, other work already going on is stopped too, and done afterwards. That leaves some for the important agents, and for you.
 
-Costs are what the tokens would come to at API prices. On a subscription you aren't charged that, but it's a fair measure of how much of it is used. For Codex and OpenCode it's an estimate, on the high side.
+**With an API key**, the limits in dollars apply. For Codex and OpenCode they go by an estimate, on the high side. An important agent isn't stopped by what the others have cost.
 
 An agent also can't start more than ten tasks for others in a day from one piece of work, however many agents it goes through, or lead more than five goals at once. A task that keeps failing is given up on. A conversation is summed up when it gets long, so that replies don't cost more and more. If your provider's own usage limit is reached, work waits until it passes.
 

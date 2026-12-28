@@ -23,12 +23,13 @@ import {
   type IncomingMessage,
 } from "../lib/queue";
 import { executePrompt, executePromptStreaming, type McpStatuses, type StreamingHandle } from "../agents/executor";
+import { harnessFor } from "../agents/harness";
 import { TelegramStreamer } from "../channels/telegram";
 import { Bots } from "../channels/bots";
 import { writeFileAtomic } from "../lib/files";
 import { Goals, goalOfJob, goalsFile, noteSession } from "../lib/goals";
 import { describeStep, History, type Run } from "../lib/history";
-import { HeldMessages, PlanUsage, Told, USAGE_LIMIT_WAIT_MS, isFromPerson, isUsageLimit, limitsOf, reachedLimit, type PlanWindow, type Reached } from "../lib/limits";
+import { HeldMessages, PLAN_MARGIN, PlanUsage, Told, USAGE_LIMIT_WAIT_MS, isCharged, isFromPerson, isUsageLimit, limitsOf, reachedLimit, type PlanWindow, type Reached } from "../lib/limits";
 import { Memories, memoryFile } from "../lib/memory";
 import { importMemoryFiles } from "../lib/memory-import";
 import { ensureTidyJob } from "../lib/memory-tidy";
@@ -44,6 +45,8 @@ import fs from "fs";
 import { randomUUID } from "crypto";
 
 const logger = createLogger("daemon");
+
+const PLAN_CHECK_MS = 5 * 60_000;
 
 /**
  * Check if the current local time falls within a "HH:MM-HH:MM" active-hours range.
@@ -223,6 +226,8 @@ export async function handleMessage(
     onUsageLimit?: (message: IncomingMessage) => void;
     onMcpStatus?: (agentId: string, servers: McpStatuses) => void;
     onPlanUsage?: (agentId: string, windows: PlanWindow[]) => void;
+    /** Sessions that nobody is waiting for, each with a way to stop it until there's room for it. */
+    canWait?: Map<string, () => void>;
   }
 ): Promise<void> {
   const agentId = message.agentId;
@@ -307,15 +312,24 @@ export async function handleMessage(
   // Nobody is waiting for these, so nobody would notice one that never ends
   const minutes = limitsOf(config).session_minutes;
   let isTooLong = false;
+  let isPutOff = false;
   const stopIfTooLong = (handle: StreamingHandle) => {
     if (isFromPerson(message)) return () => {};
+    options?.canWait?.set(agentId, () => {
+      isPutOff = true;
+      handle.cancel();
+    });
     const timer = setTimeout(() => {
       isTooLong = true;
       logger.warn("Stopping a session that has gone on too long", { agentId, minutes });
       handle.cancel();
     }, minutes * 60_000);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      options?.canWait?.delete(agentId);
+    };
   };
+  const putOff = "It was stopped to leave the rest of the plan's allowance for what matters most. It will be done once that starts again";
   const tooLong = `It was stopped after ${minutes} minutes, the most a session may take when nobody is waiting for it`;
   let isDone = () => {};
 
@@ -380,11 +394,12 @@ export async function handleMessage(
         onComplete: async (result) => {
           isDone();
           if (isTooLong) result = { ...result, success: false, error: tooLong };
+          if (isPutOff) result = { ...result, success: false, error: putOff };
           options?.activeExecutions?.delete(agentId);
 
           // If this agent was interrupted, clean up and send "Interrupted." instead
           const wasInterrupted = options?.interruptedAgents?.has(agentId);
-          if (result.success || isFromPerson(message) || !isUsageLimit(`${result.error} ${result.output}`)) {
+          if (!isPutOff && (result.success || isFromPerson(message) || !isUsageLimit(`${result.error} ${result.output}`))) {
             noteGoal(wasInterrupted ? { ...result, success: false, error: "it was stopped" } : result);
           }
           if (wasInterrupted) {
@@ -400,6 +415,15 @@ export async function handleMessage(
                 logger.warn("Failed to send interrupt notification", { err });
               }
             }
+            resolve();
+            return;
+          }
+
+          if (isPutOff) {
+            run?.end({ status: "stopped", reply: result.output, error: putOff, usage: result.usage, cost: result.cost });
+            if (goalId !== null) options?.goals?.note("turboclaw", goalId, `${putOff}. Check what was left half done.`, "auto");
+            await deliver(streamer, "");
+            new HeldMessages(options?.queueDir ?? path.join(os.homedir(), ".turboclaw", "queue")).hold(message);
             resolve();
             return;
           }
@@ -671,6 +695,28 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
       }
     };
 
+    const canWait = new Map<string, () => void>();
+    /** Remember it, and if it has got too close, stop what can be done later. */
+    const heardPlan = (provider: string, windows: PlanWindow[]) => {
+      plans.heard(provider, windows);
+      if (!plans.nearlyUsed(provider, Math.min(99, limitsOf(config).plan_percent + PLAN_MARGIN))) return;
+      for (const [agentId, stop] of [...canWait]) {
+        const agent = config.agents[agentId];
+        if (agent?.provider !== provider || agent.important) continue;
+        logger.warn("Stopping work until the plan's allowance starts again", { agentId });
+        stop();
+      }
+    };
+    /** Ask how much of a Claude plan is used. In the background: it can take a few seconds. */
+    const askPlan = () => {
+      const provider = Object.values(config.agents).map((a) => a.provider).find((p) => harnessFor(p, config.providers[p]) === "claude");
+      const agentId = Object.keys(config.agents).find((id) => config.agents[id]!.provider === provider);
+      if (!provider || isCharged(config, agentId)) return;
+      import("../agents/plan").then(({ readClaudePlan }) => readClaudePlan(config, plans.windows(provider))).then((windows) => windows.length && heardPlan(provider, windows))
+        .catch((error) => logger.warn("Could not find out how much of the plan is used", error));
+    };
+    let lastAskedPlan = 0;
+
     // Work that nobody asked for just now waits while a limit is reached
     const held = new HeldMessages(queueDir);
     const told = new Told(path.join(baseDir, "state", "limits-told.json"));
@@ -715,6 +761,10 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
       if (reloadNow - lastConfigReload >= CONFIG_RELOAD_INTERVAL_MS) {
         lastConfigReload = reloadNow;
         try {
+          if (reloadNow - lastAskedPlan >= PLAN_CHECK_MS) {
+            lastAskedPlan = reloadNow;
+            askPlan();
+          }
           held.release(mayRun);
           memories.expire();
           for (const store of [goals, memories]) store.backUp();
@@ -751,9 +801,9 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
           const bot = bots.get(agentId);
           handleMessage(queued.message, config, {
             queueDir, resetDir, bot,
-            activeExecutions, interruptedAgents, history, goals, memories,
+            activeExecutions, interruptedAgents, history, goals, memories, canWait,
             onMcpStatus: (id, servers) => dashboard?.recordMcp(id, servers),
-            onPlanUsage: (id, windows) => plans.heard(config.agents[id]?.provider ?? "", windows),
+            onPlanUsage: (id, windows) => heardPlan(config.agents[id]?.provider ?? "", windows),
             onUsageLimit: (message) => {
               usageLimits.set(config.agents[agentId]?.provider ?? "", Date.now() + USAGE_LIMIT_WAIT_MS);
               held.hold(message);

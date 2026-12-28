@@ -14,7 +14,7 @@ import { createBot } from "../channels/telegram";
 import { createAgent } from "../cli/commands/agents";
 import { hashText, isInside, lstatOrNull, writeFileAtomic } from "../lib/files";
 import { GoalError, type GoalStatus } from "../lib/goals";
-import { DEFAULT_LIMITS, limitsOf, reachedLimit, usedToday } from "../lib/limits";
+import { DEFAULT_LIMITS, isCharged, limitsOf, reachedLimit, usedToday } from "../lib/limits";
 import { StoreError } from "../lib/store";
 import { removeWake, returnResult, wakeAgents } from "../lib/goal-wake";
 import type { Check, RunSummary } from "../lib/history";
@@ -279,7 +279,7 @@ export class Api {
     });
 
     const goals = this.goals(new Map(tasks.map((t) => [taskId(t.filename), t.task])));
-    const used = usedToday(entries, config.timezone);
+    const used = usedToday(entries, config);
     const limits = new Map(Object.keys(config.agents).map((id) => reachedLimit(entries, config, id)).flatMap((r) => (r ? [[r.who, r.why] as const] : [])));
     for (const [who, why] of limits) problems.push({ id: `limit:${who}`, title: who === "all" ? "Your agents have reached today’s limit" : `${nameOf(who)} has reached today’s limit`, why: `${why}. Work they start by themselves waits until tomorrow, or until you raise it.`, page: "settings", past: false });
 
@@ -326,7 +326,7 @@ export class Api {
         { path: "", kind: "builtIn" as const, missing: false },
       ],
       mcp, jobs, goals, tasks: singles,
-      used: { total: used.cost, agents: Object.fromEntries([...used.agents].map(([id, u]) => [id, u.cost])) },
+      used: { isCharged: Object.keys(config.agents).some((id) => isCharged(config, id)), total: used.cost, agents: Object.fromEntries([...used.agents].map(([id, u]) => [id, u.cost])) },
       plans: this.options.plans.all(),
       recent: entries.filter((e): e is RunSummary => e.kind === "run").slice(0, 8),
       activity: entries[0]?.id ?? "",

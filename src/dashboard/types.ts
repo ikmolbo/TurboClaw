@@ -21,8 +21,8 @@ export interface State {
   jobs: Job[];
   goals: Goal[];
   tasks: SingleTask[];
-  /** What agents have used today, in dollars at API prices. */
-  used: { total: number; agents: Record<string, number> };
+  /** What agents have been charged for today, in dollars, if any has a provider that charges by use. */
+  used: { isCharged: boolean; total: number; agents: Record<string, number> };
   /** How much is used of the plans agents run on. */
   plans: { provider: string; windows: { name: string; percent: number; resetsAt: number }[] }[];
   recent: RunSummary[];

@@ -2,24 +2,25 @@
  * What stops agents from running up a bill. Each layer catches what the one
  * before it missed: one session, one goal, one agent's day, everyone's day.
  *
- * Costs are what the tokens would come to at API prices. Someone on a
- * subscription isn't charged that, but it's still the best measure of how much
- * of it is being used.
+ * An account with a plan, such as a Claude subscription, isn't charged for what
+ * it uses, so there only the share of its allowance counts. Limits in dollars
+ * are for agents whose provider charges for every token.
  */
 
 import fs from "fs";
 import path from "path";
+import { harnessFor } from "../agents/harness";
 import type { Config } from "../config";
 import type { Entry, Usage } from "./activity";
 import { hashText, writeFileAtomic } from "./files";
 import type { IncomingMessage } from "./queue";
 
 export interface Limits {
-  /** Dollars, for one session of any kind. It can be told to carry on. */
+  /** Dollars, for one session, if its provider charges by use. It can be told to carry on. */
   session_cost: number;
   /** Minutes, for a session that nobody is waiting for. */
   session_minutes: number;
-  /** Dollars a day. Work that nobody asked for just now waits until tomorrow. */
+  /** Dollars a day, counting only what is charged for. Work that nobody asked for just now waits until tomorrow. */
   agent_daily_cost: number;
   daily_cost: number;
   /** Sessions a day that an agent may be woken for, however cheap they are. */
@@ -33,6 +34,20 @@ export interface Limits {
 export const DEFAULT_LIMITS: Limits = { session_cost: 5, session_minutes: 60, agent_daily_cost: 15, daily_cost: 40, agent_daily_sessions: 100, goal_daily_wakes: 20, plan_percent: 90 };
 
 export const limitsOf = (config: Config | undefined): Limits => ({ ...DEFAULT_LIMITS, ...config?.limits });
+
+/** Whether an agent's provider charges for what it uses, rather than for a plan. */
+export function isCharged(config: Config | undefined, agentId: string | undefined): boolean {
+  const agent = agentId ? config?.agents?.[agentId] : undefined;
+  if (!config || !agent) return false;
+  const provider = config.providers?.[agent.provider];
+  if (provider?.api_key || provider?.base_url) return true;
+  const has = (name: string) => Boolean(config.env?.[name] ?? process.env[name]);
+  switch (harnessFor(agent.provider, provider)) {
+    case "claude": return has("ANTHROPIC_API_KEY") || has("ANTHROPIC_AUTH_TOKEN");
+    case "codex": return has("OPENAI_API_KEY");
+    default: return true;
+  }
+}
 
 export const dollars = (n: number) => `$${n.toFixed(2).replace(/\.00$/, "")}`;
 
@@ -49,9 +64,9 @@ const dayIn = (timezone: string) => {
   return (at: number) => format.format(at);
 };
 
-/** What was used today, by everyone and by each agent. Entries are newest first. */
-export function usedToday(entries: Entry[], timezone: string, now = Date.now()): { cost: number; agents: Map<string, { cost: number; woken: number }> } {
-  const day = dayIn(timezone);
+/** What was charged for today, for everyone and each agent, and how often each was woken. Entries are newest first. */
+export function usedToday(entries: Entry[], config: Config, now = Date.now()): { cost: number; agents: Map<string, { cost: number; woken: number }> } {
+  const day = dayIn(config.timezone);
   const today = day(now);
   const agents = new Map<string, { cost: number; woken: number }>();
   let total = 0;
@@ -61,7 +76,7 @@ export function usedToday(entries: Entry[], timezone: string, now = Date.now()):
     if (now - at > 2 * 86_400_000) break;
     if (e.kind !== "run" || !e.agentId || day(at) !== today) continue;
     const used = agents.get(e.agentId) ?? { cost: 0, woken: 0 };
-    const cost = e.cost ?? estimateCost(e.usage);
+    const cost = isCharged(config, e.agentId) ? e.cost ?? estimateCost(e.usage) : 0;
     used.cost += cost;
     if (e.source !== "message") used.woken++;
     total += cost;
@@ -79,11 +94,11 @@ export interface Reached {
 /** The limit that stops this agent from being woken now, if there is one. */
 export function reachedLimit(entries: Entry[], config: Config, agentId: string, now = Date.now()): Reached | null {
   const limits = limitsOf(config);
-  const used = usedToday(entries, config.timezone, now);
+  const used = usedToday(entries, config, now);
   const mine = used.agents.get(agentId) ?? { cost: 0, woken: 0 };
   const name = config.agents[agentId]?.name ?? agentId;
   // An important agent isn't stopped by what the others have used
-  if (used.cost >= limits.daily_cost && !config.agents[agentId]?.important) return { who: "all", why: `Your agents have used about ${dollars(used.cost)} today, and the limit is ${dollars(limits.daily_cost)}` };
+  if (used.cost >= limits.daily_cost && isCharged(config, agentId) && !config.agents[agentId]?.important) return { who: "all", why: `Your agents have used about ${dollars(used.cost)} today, and the limit is ${dollars(limits.daily_cost)}` };
   if (mine.cost >= limits.agent_daily_cost) return { who: agentId, why: `${name} has used about ${dollars(mine.cost)} today, and the limit for one agent is ${dollars(limits.agent_daily_cost)}` };
   if (mine.woken >= limits.agent_daily_sessions) return { who: agentId, why: `${name} has been woken ${mine.woken} times today, and the limit is ${limits.agent_daily_sessions}` };
   return null;
@@ -136,6 +151,9 @@ export class PlanUsage {
     return Object.keys(this.plans).map((provider) => ({ provider, windows: this.windows(provider, now) })).filter((p) => p.windows.length);
   }
 }
+
+/** Past the limit by this much, work already going on is stopped too, and done later. */
+export const PLAN_MARGIN = 5;
 
 /** The provider's own limit, such as a Claude plan's for the session or week. It isn't the agent's failure, and passes. */
 export const isUsageLimit = (error = "") => /\b(hit|reached) your [\w' ]*limit|usage ?limit|credit balance is too low|out of credits/i.test(error);

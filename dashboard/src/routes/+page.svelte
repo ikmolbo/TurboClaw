@@ -44,7 +44,7 @@
 		<p class="text-muted-foreground flex items-center gap-2 text-sm"><HugeiconsIcon icon={Tick02Icon} strokeWidth={2} class="text-sidebar-primary size-4" />Everything is working.</p>
 	{/if}
 
-	{#if s.used.total >= 0.01}<p class="text-muted-foreground text-sm">Used today: about {money(s.used.total)} of {money(s.settings.limits.daily_cost)}, at API prices.</p>{/if}
+	{#if s.used.isCharged}<p class="text-muted-foreground text-sm">Charged for today: about {money(s.used.total)}, of a limit of {money(s.settings.limits.daily_cost)}.</p>{/if}
 	{#each s.plans as p (p.provider)}<p class="text-muted-foreground text-sm">Your {p.provider} plan: {p.windows.map((w) => `${w.percent}% of the ${w.name} allowance used, until ${moment(w.resetsAt)}`).join('; ')}.</p>{/each}
 	<div class="grid auto-rows-min gap-4 md:grid-cols-3">
 		{#each s.agents as agent (agent.id)}

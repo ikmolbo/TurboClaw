@@ -12,7 +12,7 @@ import { mcpArgs } from "../lib/mcp";
 import type { Usage } from "../lib/history";
 import type { Goals } from "../lib/goals";
 import type { Memories } from "../lib/memory";
-import { dollars, limitsOf, type PlanWindow } from "../lib/limits";
+import { dollars, isCharged, limitsOf, type PlanWindow } from "../lib/limits";
 import { DRAIN_MS } from "../lib/processes";
 import { isNewToClaude } from "../lib/harness-sessions";
 import { agentHarness, ensureHarness, findHarness, harnessTitle, installCommand, type OtherHarness } from "./harness";
@@ -175,7 +175,7 @@ function withRecords(message: string, { goals, memories, config, agentId, sessio
 }
 
 /** The environment every harness gets: ours, the settings', and who the agent is. */
-function baseEnv(options: ExecuteOptions): NodeJS.ProcessEnv {
+export function baseEnv(options: ExecuteOptions): NodeJS.ProcessEnv {
   // CLAUDECODE would make Claude Code think it is running inside itself
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.CLAUDECODE;
@@ -213,7 +213,7 @@ function executeElsewhere(harness: OtherHarness, workingDirectory: string, messa
     const run: HarnessRun = {
       program, cwd: workingDirectory, message, env: baseEnv(options), options, callbacks,
       providerName: agent.provider, provider: options.config!.providers[agent.provider], model: agent.model,
-      maxCost: { dollars: limitsOf(options.config).session_cost, message: overBudget(options.config) },
+      maxCost: isCharged(options.config, options.agentId) ? { dollars: limitsOf(options.config).session_cost, message: overBudget(options.config) } : undefined,
       systemContext: `${buildSystemContext(options.agentId, folders, ensureFilesDir(workingDirectory), Boolean(options.goals), colleagues(options), readRole(workingDirectory))}\n\n${REPLY_CONTEXT}`,
     };
     handle = begin(run);
@@ -283,7 +283,7 @@ function buildSpawnParams(
     args.push(...mcpArgs(options.config, options.agentId));
   }
 
-  if (options.config) args.push("--max-budget-usd", String(limitsOf(options.config).session_cost));
+  if (isCharged(options.config, options.agentId)) args.push("--max-budget-usd", String(limitsOf(options.config).session_cost));
 
   const folders = extraFolders(options);
   if (folders.length > 0) args.push("--add-dir", ...folders.map((f) => f.path));

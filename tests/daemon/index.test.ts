@@ -396,6 +396,24 @@ describe("handleMessage() — routing to correct agent", () => {
     expect(ended.map((r) => [r.status, r.error])).toEqual([["failed", expect.stringContaining("It was stopped after 0.001 minutes")], ["ok", undefined]]);
   });
 
+  test("puts off work that can wait, and does it later", async () => {
+    const canWait = new Map<string, () => void>();
+    const ended: any[] = [];
+    const history = { start: () => ({ step: () => {}, end: (r: any) => ended.push(r) }) } as any;
+    executePromptStreamingMock.mockImplementationOnce(((_d: string, _m: string, callbacks: any) => ({ cancel: () => callbacks.onComplete({ success: false, output: "Half", error: "stopped", exitCode: 1 }) })) as any);
+    const message = makeIncomingMessage({ agentId: "agent1", channel: "internal", sender: "scheduler", message: "Big job" });
+    const working = handleMessage(message, makeInternalConfig("agent1"), { queueDir: tmpDir, history, canWait });
+    await Bun.sleep(20);
+    canWait.get("agent1")!();
+    await working;
+    expect(ended).toEqual([expect.objectContaining({ status: "stopped", error: expect.stringContaining("allowance") })]);
+    expect(canWait.size).toBe(0);
+    const [held] = fs.readdirSync(path.join(tmpDir, "held"));
+    expect(JSON.parse(fs.readFileSync(path.join(tmpDir, "held", held!), "utf-8")).message).toBe("Big job");
+    // A person's own message is never put off
+    await handleMessage(makeIncomingMessage({ agentId: "agent1", channel: "telegram", sender: "Someone", senderId: "5" }), makeInternalConfig("agent1"), { queueDir: tmpDir, canWait: { set: () => { throw new Error("no"); }, delete: () => {} } as any });
+  });
+
   test("waits when the provider's usage limit is reached, and doesn't count it as a try", async () => {
     const { Goals, goalsFile } = await import("../../src/lib/goals");
     const goals = new Goals(goalsFile(tmpDir));

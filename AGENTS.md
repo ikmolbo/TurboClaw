@@ -36,7 +36,7 @@ One process, the daemon (`src/daemon/index.ts`), does everything. Once a second 
 - **Change `config.yaml` with `editConfig`** (`src/config/edit.ts`). It keeps people's comments, and refuses to save something invalid.
 - **Write files with `writeFileAtomic`** (`src/lib/files.ts`), so a crash never leaves half a file.
 - **Dashboard changes go through `Versions.change`** (`src/lib/versions.ts`), so they can be undone. Those copies include `config.yaml` with its keys, so changing or deleting a key goes through `changeKey` in `src/dashboard/api.ts`, which clears them.
-- **Anything that lets an agent start more work needs an end** (`src/lib/limits.ts`). Ask what happens if two agents do it to each other all night. Whatever wakes an agent goes through the queue, where `holdBack` checks the limits, and `wakeAgents`, which counts.
+- **Anything that lets an agent start more work needs an end** (`src/lib/limits.ts`). Ask what happens if two agents do it to each other all night. Limits in dollars are only for providers that charge by use (`isCharged`): on a subscription, only the share of its allowance counts. Whatever wakes an agent goes through the queue, where `holdBack` checks the limits, and `wakeAgents`, which counts.
 - **Never return or log a key.** The API only gives the last few characters (`src/dashboard/secrets.ts`).
 - **Skills are linked, never copied**, into an agent's `.claude/skills`.
 - **A job's check** exits 0 to run the job, 1 for nothing to do, and anything else means the check is broken.
