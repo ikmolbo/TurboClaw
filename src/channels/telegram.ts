@@ -888,7 +888,7 @@ export async function startTelegramBot(
         "voice.ogg"
       );
 
-      let messageText = "[Voice message]";
+      let messageText = "[Voice message that could not be transcribed]";
       let transcription: string | undefined;
 
       if (filePath && transcriptionConfig?.enabled) {
@@ -902,6 +902,8 @@ export async function startTelegramBot(
           logger.error("Voice transcription failed", error);
         }
       }
+      // transcribeAudio deletes it only when it succeeds
+      if (filePath && !transcriptionConfig?.retain_audio) fs.rmSync(filePath, { force: true });
 
       const message = createTelegramMessage({
         chatId: ctx.chat.id,

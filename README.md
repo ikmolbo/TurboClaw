@@ -307,7 +307,7 @@ As Claude generates tokens, TelegramStreamer accumulates chunks and edits the in
 
 ## Voice Transcription
 
-When a user sends a voice message, TurboClaw downloads it from Telegram and posts it to your configured transcription provider. The transcribed text is processed as a regular message. Photos and documents are saved in `files/` in the agent's workspace, named like `20261228-sales-report.pdf`, and the agent is sent the caption, if any, and the path to the file.
+When a user sends a voice message, TurboClaw downloads it from Telegram and posts it to your configured transcription provider. The transcribed text is processed as a regular message, and the recording is deleted unless `retain_audio` is on. Photos and documents are saved in `files/` in the agent's workspace, named like `20261228-sales-report.pdf`, and the agent is sent the caption, if any, and the path to the file.
 
 ```yaml
 providers:
