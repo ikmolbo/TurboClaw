@@ -5,6 +5,7 @@ import os from "os";
 import path from "path";
 import { codexModels } from "../../src/agents/codex";
 import { executePrompt, executePromptStreaming, type ExecutionResult, type McpStatuses, type ToolUseEvent } from "../../src/agents/executor";
+import type { PlanWindow } from "../../src/lib/limits";
 import { ensureHarness, findHarness, installCommand, prepareHarness } from "../../src/agents/harness";
 
 const HOME = process.env.TURBOCLAW_TEST_HOME!;
@@ -24,14 +25,14 @@ function config(provider: object = { api_key: "sk-secret" }): any {
 }
 const requests = (method: string): any[] => fs.readFileSync(log, "utf-8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.method === method);
 
-interface Outcome { result: ExecutionResult; chunks: string; tools: ToolUseEvent[]; mcp: McpStatuses }
+interface Outcome { plan: PlanWindow[]; result: ExecutionResult; chunks: string; tools: ToolUseEvent[]; mcp: McpStatuses }
 function run(message: string, sessionId: string, isNewSession: boolean, settings = config(), cancelWhen?: () => boolean): Promise<Outcome> {
   return new Promise((resolve, reject) => {
-    let chunks = "", mcp: McpStatuses = [];
+    let chunks = "", mcp: McpStatuses = [], plan: PlanWindow[] = [];
     const tools: ToolUseEvent[] = [];
     const handle = executePromptStreaming(workspace, message, {
-      onChunk: (c) => { chunks += c; }, onToolUse: (t) => tools.push(t), onMcpStatus: (m) => { mcp = m; },
-      onComplete: (result) => resolve({ result, chunks, tools, mcp }), onError: reject,
+      onChunk: (c) => { chunks += c; }, onToolUse: (t) => tools.push(t), onMcpStatus: (m) => { mcp = m; }, onPlanUsage: (p) => { plan = p; },
+      onComplete: (result) => resolve({ result, chunks, tools, mcp, plan }), onError: reject,
     }, { agentId: "sam", config: settings, sessionId, isNewSession });
     if (cancelWhen) {
       const timer = setInterval(() => {
@@ -59,7 +60,8 @@ beforeEach(() => {
 
 describe("running an agent", () => {
   test("reports the reply, tools, servers and tokens as Claude does", async () => {
-    const { result, chunks, tools, mcp } = await run("hello", "s1", true);
+    const { result, chunks, tools, mcp, plan } = await run("hello", "s1", true);
+    expect(plan).toEqual([{ name: "5-hour", percent: 31, resetsAt: 1_800_000_000_000 }]);
     expect(result).toEqual({ success: true, output: "All done.", error: undefined, exitCode: 0, usage: { input: 120, output: 14, cacheWrite: 0, cacheRead: 80 } });
     expect(chunks).toBe("Looking.\n\nAll done.");
     expect(tools).toEqual([{ name: "Bash", input: { command: "ls -l" } }]);

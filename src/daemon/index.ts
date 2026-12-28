@@ -28,7 +28,7 @@ import { Bots } from "../channels/bots";
 import { writeFileAtomic } from "../lib/files";
 import { Goals, goalOfJob, goalsFile, noteSession } from "../lib/goals";
 import { describeStep, History, type Run } from "../lib/history";
-import { HeldMessages, Told, USAGE_LIMIT_WAIT_MS, isFromPerson, isUsageLimit, limitsOf, reachedLimit } from "../lib/limits";
+import { HeldMessages, PlanUsage, Told, USAGE_LIMIT_WAIT_MS, isFromPerson, isUsageLimit, limitsOf, reachedLimit, type PlanWindow, type Reached } from "../lib/limits";
 import { Memories, memoryFile } from "../lib/memory";
 import { importMemoryFiles } from "../lib/memory-import";
 import { ensureTidyJob } from "../lib/memory-tidy";
@@ -222,6 +222,7 @@ export async function handleMessage(
     /** The provider's own limit was reached, so this has to be done later. */
     onUsageLimit?: (message: IncomingMessage) => void;
     onMcpStatus?: (agentId: string, servers: McpStatuses) => void;
+    onPlanUsage?: (agentId: string, windows: PlanWindow[]) => void;
   }
 ): Promise<void> {
   const agentId = message.agentId;
@@ -369,6 +370,7 @@ export async function handleMessage(
           }
         },
         onMcpStatus: (servers) => options?.onMcpStatus?.(agentId, servers),
+        onPlanUsage: (windows) => options?.onPlanUsage?.(agentId, windows),
         onToolUse: (tool) => {
           run?.step(describeStep(tool.name, tool.input));
           if (streamer) {
@@ -533,6 +535,8 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
     };
     takeInMemories();
 
+    const plans = new PlanUsage(path.join(baseDir, "state", "plan-usage.json"));
+
     // Start Telegram bots for agents with telegram config
     const bots = new Bots();
 
@@ -616,7 +620,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
           prepare: (harness) => prepareHarness(harness),
           models: (harness, name, provider) => listModels(harness, findHarness(harness)!, name, provider),
         };
-        dashboard = startDashboard({ baseDir, configPath, tasksDir, queueDir, config: () => config, history, goals, memories, bots, reload: reloadConfig, power, harnesses });
+        dashboard = startDashboard({ baseDir, configPath, tasksDir, queueDir, config: () => config, history, goals, memories, plans, bots, reload: reloadConfig, power, harnesses });
       } catch (error) {
         // Its address may not be ready yet, soon after the machine starts
         logger.error("The dashboard could not start. Trying again in a minute", error);
@@ -672,9 +676,15 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
     const told = new Told(path.join(baseDir, "state", "limits-told.json"));
     /** Until when each provider's own limit is taken to last. */
     const usageLimits = new Map<string, number>();
-    const reached = (agentId: string) => {
+    const reached = (agentId: string): (Reached & { until?: string }) | null => {
       const provider = config.agents[agentId]?.provider ?? "";
       if ((usageLimits.get(provider) ?? 0) > Date.now()) return { who: `usage:${provider}`, why: `The usage limit of your ${provider} account has been reached` };
+      // Leave what's left for the agents that matter most, and for the person
+      const window = !config.agents[agentId]?.important && plans.nearlyUsed(provider, limitsOf(config).plan_percent);
+      if (window) {
+        const until = new Intl.DateTimeFormat("en-GB", { timeZone: config.timezone, weekday: "short", hour: "2-digit", minute: "2-digit" }).format(window.resetsAt);
+        return { who: `plan:${provider}`, why: `${window.percent}% of your ${provider} plan's ${window.name} allowance is used`, until: `${until} (${config.timezone})` };
+      }
       return reachedLimit(history.all(), config, agentId);
     };
     const mayRun = (agentId: string) => !reached(agentId);
@@ -689,7 +699,10 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
         // Everyone's limit matters more than whose bot says so
         const isForAll = limit.who !== agentId;
         const from = isForAll ? Object.keys(config.agents).find((id) => config.agents[id]!.telegram) : agentId;
-        await tellPerson(config, from, limit.who.startsWith("usage:")
+        const important = Object.values(config.agents).filter((a) => a.important).map((a) => a.name);
+        await tellPerson(config, from, limit.until
+          ? `${limit.why}. What your agents start by themselves waits until ${limit.until}, to leave some for you${important.length ? ` and ${important.join(" and ")}` : ""}.`
+          : limit.who.startsWith("usage:")
           ? `${limit.why}. What your agents start by themselves waits, and is tried again every half hour until it works.`
           : `${limit.why}. ${isForAll ? "What they start by themselves waits until tomorrow. You can still message any of them" : "What it starts by itself waits until tomorrow. You can still message it"}, and change the limit in the dashboard under Settings.`, queueDir);
       }
@@ -740,6 +753,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
             queueDir, resetDir, bot,
             activeExecutions, interruptedAgents, history, goals, memories,
             onMcpStatus: (id, servers) => dashboard?.recordMcp(id, servers),
+            onPlanUsage: (id, windows) => plans.heard(config.agents[id]?.provider ?? "", windows),
             onUsageLimit: (message) => {
               usageLimits.set(config.agents[agentId]?.provider ?? "", Date.now() + USAGE_LIMIT_WAIT_MS);
               held.hold(message);

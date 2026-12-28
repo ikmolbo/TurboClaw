@@ -108,6 +108,8 @@ export const ConfigSchema = z
           model: z.string(),
           working_directory: z.string(),
           /** Other folders the agent works with, such as code repos, and what each is for. */
+          /** Carries on by itself when others have to wait, because a plan or the day's limit is nearly used up. */
+          important: z.boolean().optional(),
           extra_folders: z.array(z.object({ path: z.string(), about: z.string().optional() })).optional(),
           heartbeat: z
             .object({
@@ -148,6 +150,7 @@ export const ConfigSchema = z
         daily_cost: z.number().positive(),
         agent_daily_sessions: z.number().int().positive(),
         goal_daily_wakes: z.number().int().positive(),
+        plan_percent: z.number().positive().max(100),
       })
       .partial()
       .strict()

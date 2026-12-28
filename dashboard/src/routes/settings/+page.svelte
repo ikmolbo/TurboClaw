@@ -36,6 +36,7 @@
 		{ key: 'session_cost', label: 'One session, in dollars', about: 'It stops there, and you can tell it to carry on.' },
 		{ key: 'agent_daily_cost', label: 'One agent in a day, in dollars', about: '' },
 		{ key: 'daily_cost', label: 'All agents in a day, in dollars', about: '' },
+		{ key: 'plan_percent', label: 'How much of a plan to use, in percent', about: 'Of its 5-hour or weekly allowance. After that, only agents marked as important start work by themselves.' },
 		{ key: 'session_minutes', label: 'One session, in minutes', about: 'For work you aren’t waiting for.' },
 		{ key: 'agent_daily_sessions', label: 'Times an agent may be woken in a day', about: '' },
 		{ key: 'goal_daily_wakes', label: 'Times agents may be woken for one goal or task in a day', about: 'Stops them passing work back and forth.' }

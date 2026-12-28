@@ -12,7 +12,7 @@ import { mcpArgs } from "../lib/mcp";
 import type { Usage } from "../lib/history";
 import type { Goals } from "../lib/goals";
 import type { Memories } from "../lib/memory";
-import { dollars, limitsOf } from "../lib/limits";
+import { dollars, limitsOf, type PlanWindow } from "../lib/limits";
 import { DRAIN_MS } from "../lib/processes";
 import { isNewToClaude } from "../lib/harness-sessions";
 import { agentHarness, ensureHarness, findHarness, harnessTitle, installCommand, type OtherHarness } from "./harness";
@@ -442,6 +442,8 @@ export interface StreamingCallbacks {
   onChunk: (chunk: string) => void;
   onToolUse?: (tool: ToolUseEvent) => void;
   onMcpStatus?: (servers: McpStatuses) => void;
+  /** How much of the plan is used, if the account has one. */
+  onPlanUsage?: (windows: PlanWindow[]) => void;
   onComplete: (result: ExecutionResult) => void;
   onError: (error: Error) => void;
 }
@@ -540,6 +542,12 @@ export function executePromptStreaming(
       }
     } else if (event.type === "system" && event.subtype === "init" && Array.isArray(event.mcp_servers)) {
       callbacks.onMcpStatus?.(event.mcp_servers);
+    } else if (event.type === "rate_limit_event") {
+      const windows = Object.entries(event.rate_limit_info?.unifiedWindows ?? {}).flatMap(([name, w]: [string, any]): PlanWindow[] =>
+        typeof w?.utilization === "number" && typeof w.resetsAt === "number"
+          ? [{ name: { five_hour: "5-hour", seven_day: "weekly" }[name] ?? name.replace(/_/g, " "), percent: Math.round(w.utilization * 100), resetsAt: w.resetsAt * 1000 }]
+          : []);
+      if (windows.length) callbacks.onPlanUsage?.(windows);
     } else if (event.type === "result") {
       if (typeof event.result === "string") resultText = event.result;
       usage = readUsage(event.usage);

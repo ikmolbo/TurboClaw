@@ -232,7 +232,7 @@ export class Api {
         id, name: a.name, about: a.about ?? "", provider: a.provider, model: a.model,
         folder: unexpandPath(a.working_directory),
         extraFolders: (a.extra_folders ?? []).map((f) => ({ path: unexpandPath(f.path), about: f.about ?? "", missing: !fs.existsSync(f.path) })),
-        memory: a.memory_mode === "isolated" ? "own" : "shared",
+        memory: a.memory_mode === "isolated" ? "own" : "shared", important: a.important === true,
         bot: a.telegram ? { ...status } : null,
         doing: doing ? { title: doing.jobName ?? (doing.source === "heartbeat" ? "Heartbeat" : doing.request.split("\n")[0]!.slice(0, 100)), since: doing.startedAt } : null,
         skills: installed.filter((s) => s.state === "link").map((s) => s.name),
@@ -283,6 +283,11 @@ export class Api {
     const limits = new Map(Object.keys(config.agents).map((id) => reachedLimit(entries, config, id)).flatMap((r) => (r ? [[r.who, r.why] as const] : [])));
     for (const [who, why] of limits) problems.push({ id: `limit:${who}`, title: who === "all" ? "Your agents have reached today’s limit" : `${nameOf(who)} has reached today’s limit`, why: `${why}. Work they start by themselves waits until tomorrow, or until you raise it.`, page: "settings", past: false });
 
+    for (const provider of new Set(Object.values(config.agents).map((a) => a.provider))) {
+      const window = this.options.plans.nearlyUsed(provider, limitsOf(config).plan_percent);
+      if (window) problems.push({ id: `plan:${provider}:${window.name}`, title: `Your ${provider} plan is nearly used up`, why: `${window.percent}% of its ${window.name} allowance is gone. Only agents marked as important start work by themselves until it starts again.`, page: "settings", past: false });
+    }
+
     const singles = this.singles();
     for (const t of singles.filter((t) => t.status === "waiting")) problems.push({ id: `goal-task:${t.id}:${hashText(t.said)}`, title: `${nameOf(t.agent)} is waiting for an answer`, why: `${t.title}: ${t.said}`.slice(0, 300), page: "tasks", past: true });
     for (const goal of goals.filter((g) => g.stopped !== null)) {
@@ -322,6 +327,7 @@ export class Api {
       ],
       mcp, jobs, goals, tasks: singles,
       used: { total: used.cost, agents: Object.fromEntries([...used.agents].map(([id, u]) => [id, u.cost])) },
+      plans: this.options.plans.all(),
       recent: entries.filter((e): e is RunSummary => e.kind === "run").slice(0, 8),
       activity: entries[0]?.id ?? "",
       problems: problems.filter((p) => !p.past || !this.seen.includes(p.id)),
@@ -582,7 +588,7 @@ export class Api {
   private checkAgent(config: Config, input: any): T.AgentInput {
     const agent: T.AgentInput = {
       name: text(input.name).trim(), about: text(input.about).trim(), provider: text(input.provider), model: text(input.model).trim(),
-      folder: text(input.folder).trim(), memory: input.memory === "shared" ? "shared" : "own",
+      folder: text(input.folder).trim(), memory: input.memory === "shared" ? "shared" : "own", ...(typeof input.important === "boolean" && { important: input.important }),
       skills: strings(input.skills), mcp: strings(input.mcp).filter((m) => Object.hasOwn(config.mcp_servers, m)),
       heartbeat: Number(input.heartbeat) || 0, files: input.files ?? {},
     };
@@ -632,6 +638,7 @@ export class Api {
         },
         this.options.configPath
       );
+      if (input.important) editConfig(this.options.configPath, (doc) => setValue(doc, ["agents", id, "important"], true));
       if (input.extraFolders?.length) editConfig(this.options.configPath, (doc) => setValue(doc, ["agents", id, "extra_folders"], this.extraFolders(input)));
       // The person wrote the instructions, so the agent needn't ask who it is
       if (input.files.instructions) fs.rmSync(path.join(dir, "ONBOARDING.md"), { force: true });
@@ -669,6 +676,7 @@ export class Api {
         if (input.model !== before.model) set("model", input.model);
         if (dir !== before.working_directory) set("working_directory", unexpandPath(dir));
         if (input.extraFolders) set("extra_folders", this.extraFolders(input));
+        if (input.important !== undefined) set("important", input.important || undefined);
         if ((input.memory === "own") !== wasOwn) set("memory_mode", input.memory === "own" ? "isolated" : "shared");
         // Without a list the agent uses Claude Code's own servers: don't cut it off by saving something else
         if (before.mcp_servers || input.mcp.length) set("mcp_servers", input.mcp);
@@ -1184,6 +1192,7 @@ export class Api {
       const value = limits?.[key as keyof T.Limits];
       if (limits && !(typeof value === "number" && Number.isFinite(value) && value > 0 && (!isWhole(key) || Number.isInteger(value)))) throw new UserError("Each limit has to be a number above zero.");
     }
+    if (limits && limits.plan_percent > 100) throw new UserError("The share of a plan can’t be more than 100.");
     if (voice.enabled) {
       if (!Object.hasOwn(config.providers, voice.provider)) throw new UserError("Choose who turns voice messages into text.");
       if (!voice.model.trim()) throw new UserError("Enter the model for voice messages.");

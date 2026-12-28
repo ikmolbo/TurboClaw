@@ -40,6 +40,7 @@ agents:
       telegram_chat_id: 123456789  # user/group ID where heartbeat replies are sent
     memory_mode: isolated       # shared or isolated
     # about: Writes and reviews code   # shown in the dashboard
+    # important: true                  # keeps working when your plan is nearly used up and others wait
     # mcp_servers: [calendar]          # names from mcp_servers below
     telegram:
       bot_token: "123456:ABC..."

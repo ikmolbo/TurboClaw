@@ -338,7 +338,10 @@ limits:                       # these are the defaults, and can be changed in th
   daily_cost: 40              # all agents together
   agent_daily_sessions: 100   # how often one agent may be woken
   goal_daily_wakes: 20        # how often agents may be woken for one goal or task
+  plan_percent: 90            # how much of a plan's 5-hour or weekly allowance to use
 ```
+
+If your account has a plan, Claude Code and Codex say how much of its allowance is used, and the dashboard shows it. Past `plan_percent`, only agents with `important: true` start work by themselves until the allowance starts again. That leaves some for them, and for you. An important agent also isn't stopped by what the others have used in a day. It's only heard about when an agent runs, so anything else you do on the same account shows up a little later.
 
 Costs are what the tokens would come to at API prices. On a subscription you aren't charged that, but it's a fair measure of how much of it is used. For Codex and OpenCode it's an estimate, on the high side.
 

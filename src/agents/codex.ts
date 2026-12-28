@@ -13,6 +13,7 @@ import path from "path";
 import type { McpServerConfig } from "../config";
 import type { Usage } from "../lib/history";
 import { nativeSession, saveNativeSession } from "../lib/harness-sessions";
+import { windowName } from "../lib/limits";
 import { agentMcpServers } from "../lib/mcp";
 import { agentSkillsDir } from "../lib/skills";
 import type { StreamingHandle } from "./executor";
@@ -190,6 +191,12 @@ export function runCodex(run: HarnessRun): StreamingHandle {
             const signIn = params.status === "failed" && /auth|log ?in/i.test(`${params.failureReason ?? ""}`);
             status.set(params.name, params.status === "ready" ? "connected" : signIn ? "needs-auth" : "failed");
             callbacks.onMcpStatus?.([...status].map(([name, s]) => ({ name, status: s })));
+            return;
+          }
+          case "account/rateLimits/updated": {
+            const { primary, secondary } = params.rateLimits ?? {};
+            const windows = [primary, secondary].flatMap((w) => (w?.windowDurationMins && w.resetsAt ? [{ name: windowName(w.windowDurationMins), percent: Math.round(w.usedPercent), resetsAt: w.resetsAt * 1000 }] : []));
+            if (windows.length) callbacks.onPlanUsage?.(windows);
             return;
           }
           case "turn/completed": {

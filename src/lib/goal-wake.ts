@@ -49,15 +49,15 @@ export function removeWake(tasksDir: string, goalId: number): void {
 async function queueFor(goal: Goal, id: string, message: string, options: { reports: boolean; sessionMode: "isolated" | "current" }, config: Config, queueDir: string): Promise<boolean> {
   if (!config.agents[id]) return false;
   const jobId = `goal-${goal.id}`;
-  const incoming = path.join(queueDir, "incoming");
-  const isQueued = fs.existsSync(incoming) && fs.readdirSync(incoming).some((file) => {
+  // "held" is what waits because a limit was reached
+  const isQueued = ["incoming", "held"].map((name) => path.join(queueDir, name)).filter((dir) => fs.existsSync(dir)).some((dir) => fs.readdirSync(dir).some((file) => {
     try {
-      const queued = JSON.parse(fs.readFileSync(path.join(incoming, file), "utf-8"));
+      const queued = JSON.parse(fs.readFileSync(path.join(dir, file), "utf-8"));
       return queued.jobId === jobId && queued.agentId === id;
     } catch {
       return false; // Just taken from the queue
     }
-  });
+  }));
   if (isQueued) return false;
   const chat = options.reports ? personOf(config, id)?.chat : undefined;
   const now = Date.now();

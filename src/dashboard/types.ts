@@ -23,6 +23,8 @@ export interface State {
   tasks: SingleTask[];
   /** What agents have used today, in dollars at API prices. */
   used: { total: number; agents: Record<string, number> };
+  /** How much is used of the plans agents run on. */
+  plans: { provider: string; windows: { name: string; percent: number; resetsAt: number }[] }[];
   recent: RunSummary[];
   /** Changes whenever something new is added to the activity record. */
   activity: string;
@@ -54,6 +56,8 @@ export interface Agent {
   folder: string;
   extraFolders: (ExtraFolder & { missing: boolean })[];
   memory: "own" | "shared";
+  /** Carries on by itself when others have to wait. */
+  important: boolean;
   bot: { username?: string; error?: string } | null;
   doing: { title: string; since: number } | null;
   /** Shared skills it uses. */
@@ -105,6 +109,8 @@ export interface AgentInput {
   /** Left as they are when missing. */
   extraFolders?: ExtraFolder[];
   memory: "own" | "shared";
+  /** Left as it is when missing. */
+  important?: boolean;
   skills: string[];
   mcp: string[];
   heartbeat: number;
@@ -256,6 +262,7 @@ export interface Limits {
   daily_cost: number;
   agent_daily_sessions: number;
   goal_daily_wakes: number;
+  plan_percent: number;
 }
 
 export interface Settings {

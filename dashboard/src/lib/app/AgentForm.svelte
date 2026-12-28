@@ -19,6 +19,7 @@
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 
 	/** `agent` is missing for a new one. */
@@ -32,7 +33,7 @@
 	/* svelte-ignore state_referenced_locally */
 	const start = {
 		name: agent?.name ?? '', about: agent?.about ?? '', provider: agent?.provider ?? firstProvider?.name ?? '',
-		model: agent?.model ?? (firstProvider && firstProvider.harness !== 'claude' ? '' : s.settings.defaultModel), folder: agent?.folder ?? '', extraFolders: (agent?.extraFolders ?? []).map(({ path, about }) => ({ path, about })), memory: agent?.memory ?? 'own',
+		model: agent?.model ?? (firstProvider && firstProvider.harness !== 'claude' ? '' : s.settings.defaultModel), folder: agent?.folder ?? '', extraFolders: (agent?.extraFolders ?? []).map(({ path, about }) => ({ path, about })), memory: agent?.memory ?? 'own', important: agent?.important ?? false,
 		skills: agent?.skills ?? [], mcp: agent?.mcp ?? [], heartbeat: String(agent?.heartbeat ?? 0),
 		texts: { instructions: files.instructions.text, role: files.role.text, heartbeat: files.heartbeat.text }
 	};
@@ -175,6 +176,7 @@
 					<Pick id="memory" bind:value={draft.memory} options={[{ value: 'own', label: 'Its own' }, { value: 'shared', label: 'Shared with other agents' }]} />
 					<Field.FieldDescription>{draft.memory === 'shared' ? 'It can search what other sharing agents remember, and they can search what it remembers from now on.' : 'No other agent can see what it remembers.'}</Field.FieldDescription>
 				</Field.Field>
+				<Field.Field orientation="horizontal"><Field.FieldContent><Field.FieldLabel for="important">Important</Field.FieldLabel><Field.FieldDescription>Keeps working by itself when your plan or the day’s limit is nearly used up and the others have to wait.</Field.FieldDescription></Field.FieldContent><Switch id="important" bind:checked={draft.important} /></Field.Field>
 				<Field.Field>
 					<Field.FieldLabel for="beat">Heartbeat</Field.FieldLabel>
 					<Pick id="beat" bind:value={draft.heartbeat} options={beats} />

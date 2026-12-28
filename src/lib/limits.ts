@@ -26,9 +26,11 @@ export interface Limits {
   agent_daily_sessions: number;
   /** How often agents may be woken for one goal in a day. */
   goal_daily_wakes: number;
+  /** How much of a plan's 5-hour or weekly allowance may go before only important agents carry on by themselves. */
+  plan_percent: number;
 }
 
-export const DEFAULT_LIMITS: Limits = { session_cost: 5, session_minutes: 60, agent_daily_cost: 15, daily_cost: 40, agent_daily_sessions: 100, goal_daily_wakes: 20 };
+export const DEFAULT_LIMITS: Limits = { session_cost: 5, session_minutes: 60, agent_daily_cost: 15, daily_cost: 40, agent_daily_sessions: 100, goal_daily_wakes: 20, plan_percent: 90 };
 
 export const limitsOf = (config: Config | undefined): Limits => ({ ...DEFAULT_LIMITS, ...config?.limits });
 
@@ -80,10 +82,59 @@ export function reachedLimit(entries: Entry[], config: Config, agentId: string, 
   const used = usedToday(entries, config.timezone, now);
   const mine = used.agents.get(agentId) ?? { cost: 0, woken: 0 };
   const name = config.agents[agentId]?.name ?? agentId;
-  if (used.cost >= limits.daily_cost) return { who: "all", why: `Your agents have used about ${dollars(used.cost)} today, and the limit is ${dollars(limits.daily_cost)}` };
+  // An important agent isn't stopped by what the others have used
+  if (used.cost >= limits.daily_cost && !config.agents[agentId]?.important) return { who: "all", why: `Your agents have used about ${dollars(used.cost)} today, and the limit is ${dollars(limits.daily_cost)}` };
   if (mine.cost >= limits.agent_daily_cost) return { who: agentId, why: `${name} has used about ${dollars(mine.cost)} today, and the limit for one agent is ${dollars(limits.agent_daily_cost)}` };
   if (mine.woken >= limits.agent_daily_sessions) return { who: agentId, why: `${name} has been woken ${mine.woken} times today, and the limit is ${limits.agent_daily_sessions}` };
   return null;
+}
+
+/** How much of one of a plan's allowances is used, as Claude Code and Codex report it. */
+export interface PlanWindow {
+  /** "5-hour" or "weekly", for example. */
+  name: string;
+  /** Out of 100. */
+  percent: number;
+  /** Milliseconds since 1970. */
+  resetsAt: number;
+}
+
+export const windowName = (minutes: number) => (minutes === 10_080 ? "weekly" : minutes === 1440 ? "daily" : minutes % 60 ? `${minutes}-minute` : `${minutes / 60}-hour`);
+
+/**
+ * What each provider last said about its plan. Everything else on the same
+ * account counts towards it, and it's only heard when an agent runs, so it can be
+ * behind. Once a window has started again, what was said about it is forgotten.
+ */
+export class PlanUsage {
+  private plans: Record<string, PlanWindow[]> = {};
+
+  constructor(private file: string) {
+    try {
+      this.plans = JSON.parse(fs.readFileSync(file, "utf-8"));
+    } catch {
+      // Nothing heard yet
+    }
+  }
+
+  heard(provider: string, windows: PlanWindow[]): void {
+    const others = this.windows(provider).filter((w) => !windows.some((n) => n.name === w.name));
+    this.plans = { ...this.plans, [provider]: [...windows, ...others] };
+    writeFileAtomic(this.file, JSON.stringify(this.plans));
+  }
+
+  windows(provider: string, now = Date.now()): PlanWindow[] {
+    return (this.plans[provider] ?? []).filter((w) => w.resetsAt > now);
+  }
+
+  /** Those that are used up to here. The one that lasts longest comes first. */
+  nearlyUsed(provider: string, percent: number, now = Date.now()): PlanWindow | undefined {
+    return this.windows(provider, now).filter((w) => w.percent >= percent).sort((a, b) => b.resetsAt - a.resetsAt)[0];
+  }
+
+  all(now = Date.now()): { provider: string; windows: PlanWindow[] }[] {
+    return Object.keys(this.plans).map((provider) => ({ provider, windows: this.windows(provider, now) })).filter((p) => p.windows.length);
+  }
 }
 
 /** The provider's own limit, such as a Claude plan's for the session or week. It isn't the agent's failure, and passes. */

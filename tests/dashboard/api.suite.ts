@@ -47,6 +47,7 @@ let dash: any;
 let history: any;
 let goals: any;
 let memories: any;
+let plans: any;
 let paused = false;
 let reloads = 0;
 let prepared: string[] = [];
@@ -94,6 +95,7 @@ beforeEach(async () => {
   const { History } = await import("../../src/lib/history");
   const { Goals, goalsFile } = await import("../../src/lib/goals");
   const { Memories, memoryFile } = await import("../../src/lib/memory");
+  const { PlanUsage } = await import("../../src/lib/limits");
   const { startDashboard } = await import("../../src/dashboard/server");
   let config = await loadConfig(configPath);
   config.dashboard!.port = 0;
@@ -104,8 +106,9 @@ beforeEach(async () => {
   history = new History(path.join(base, "history"));
   goals = new Goals(goalsFile(base));
   memories = new Memories(memoryFile(base));
+  plans = new PlanUsage(path.join(base, "state", "plan-usage.json"));
   dash = startDashboard({
-    baseDir: base, configPath, tasksDir, queueDir, history, goals, memories, bots,
+    baseDir: base, configPath, tasksDir, queueDir, history, goals, memories, plans, bots,
     config: () => config,
     reload: async () => { reloads++; config = await loadConfig(configPath); },
     power: { startedAt: 1, paused: () => paused, restarting: () => false, stop: async () => { paused = true; }, start: async () => { paused = false; }, restart: () => {} },
@@ -601,6 +604,23 @@ test("limits can be changed, and only what differs from the default is written",
   const after = await state();
   expect(after.used).toEqual({ total: 13, agents: { sam: 13 } });
   expect(after.problems[0]).toMatchObject({ title: "Your agents have reached today’s limit", page: "settings" });
+});
+
+test("shows how much of a plan is used, and which agents are important", async () => {
+  expect((await state()).plans).toEqual([]);
+  const window = { name: "5-hour", percent: 91, resetsAt: Date.now() + 3_600_000 };
+  plans.heard("anthropic", [window]);
+  const s = await state();
+  expect(s.plans).toEqual([{ provider: "anthropic", windows: [window] }]);
+  expect(s.problems[0]).toMatchObject({ title: "Your anthropic plan is nearly used up", why: expect.stringContaining("91% of its 5-hour allowance") });
+
+  expect(s.agents[0].important).toBe(false);
+  expect((await call("PUT", "agents/sam", await agentInput("sam", { important: true }))).status).toBe(200);
+  expect(read(configPath)).toContain("important: true");
+  await call("PUT", "agents/sam", await agentInput("sam")); // Not mentioned, so left alone
+  expect((await state()).agents[0].important).toBe(true);
+  await call("PUT", "agents/sam", await agentInput("sam", { important: false }));
+  expect(read(configPath)).not.toContain("important");
 });
 
 describe("goals", () => {

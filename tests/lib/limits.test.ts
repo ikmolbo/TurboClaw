@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { HeldMessages, Told, estimateCost, isFromPerson, isUsageLimit, limitsOf, reachedLimit, usedToday } from "../../src/lib/limits";
+import { HeldMessages, PlanUsage, Told, windowName, estimateCost, isFromPerson, isUsageLimit, limitsOf, reachedLimit, usedToday } from "../../src/lib/limits";
 
 const now = Date.parse("2027-01-04T15:00:00Z");
 const run = (agentId: string, cost: number | undefined, more: object = {}): any => ({ kind: "run", id: "x", agentId, source: "job", startedAt: now - 60_000, endedAt: now, status: "ok", title: "", tokens: 0, cost, ...more });
@@ -38,6 +38,31 @@ test("each limit holds, and says which", () => {
   // Someone's own messages don't use up how often it may be woken
   expect(reachedLimit(cheap.map((r) => ({ ...r, source: "message" })), config({ agent_daily_sessions: 3 }), "sam", now)).toBeNull();
   expect(limitsOf(config({ daily_cost: 1 }))).toMatchObject({ daily_cost: 1, session_cost: 5 });
+});
+
+test("an important agent isn't stopped by what the others used, only by its own limit", () => {
+  const important = config();
+  important.agents.sam.important = true;
+  expect(reachedLimit([run("roger", 41)], important, "sam", now)).toBeNull();
+  expect(reachedLimit([run("roger", 41)], important, "roger", now)?.who).toBe("all");
+  expect(reachedLimit([run("sam", 16)], important, "sam", now)?.who).toBe("sam");
+});
+
+test("remembers how much of a plan is used, until it starts again", () => {
+  const file = path.join(dir, "plan.json");
+  const hour = 3_600_000;
+  const plans = new PlanUsage(file);
+  expect(plans.all(now)).toEqual([]);
+  plans.heard("anthropic", [{ name: "5-hour", percent: 92, resetsAt: Date.now() + hour }, { name: "weekly", percent: 95, resetsAt: Date.now() + 50 * hour }]);
+  plans.heard("anthropic", [{ name: "5-hour", percent: 93, resetsAt: Date.now() + hour }]);
+  const again = new PlanUsage(file);
+  expect(again.windows("anthropic").map((w) => [w.name, w.percent])).toEqual([["5-hour", 93], ["weekly", 95]]);
+  expect(again.nearlyUsed("anthropic", 90)?.name).toBe("weekly");
+  expect(again.nearlyUsed("anthropic", 94, Date.now() + 2 * hour)?.name).toBe("weekly");
+  expect(again.nearlyUsed("anthropic", 90, Date.now() + 51 * hour)).toBeUndefined();
+  expect(again.nearlyUsed("anthropic", 96)).toBeUndefined();
+  expect(again.nearlyUsed("openai", 1)).toBeUndefined();
+  expect([300, 10_080, 1440, 15].map(windowName)).toEqual(["5-hour", "weekly", "daily", "15-minute"]);
 });
 
 test("a person's messages are told apart from work that starts by itself", () => {

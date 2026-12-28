@@ -56,6 +56,7 @@ for await (const line of console) {
       continue;
     }
     notify("mcpServer/startupStatus/updated", { threadId: thread, name: "notes", status: "ready" });
+    notify("account/rateLimits/updated", { rateLimits: { limitId: "codex", primary: { usedPercent: 31, windowDurationMins: 300, resetsAt: 1_800_000_000 }, secondary: null } });
     notify("item/started", { ...at, item: { type: "commandExecution", id: "c", command: "/bin/bash -c 'ls -l'", commandActions: [{ type: "unknown", command: "ls -l" }] } });
     usage(turnId);
     notify("item/completed", { ...at, item: { type: "agentMessage", id: "a", text: "Looking.", phase: "commentary" } });
