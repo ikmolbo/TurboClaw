@@ -4,6 +4,7 @@
 
 import type { Run, RunSummary } from "../lib/activity";
 export type { Run, RunSummary };
+import type { GoalStatus, LogKind, RoutineProgress, TaskStatus } from "../lib/goal-types";
 
 /** Paths are written with ~ for the home folder. Times are milliseconds since 1970. */
 export interface State {
@@ -16,6 +17,7 @@ export interface State {
   folders: { path: string; kind: "default" | "added" | "builtIn"; missing: boolean }[];
   mcp: Mcp[];
   jobs: Job[];
+  goals: Goal[];
   /** null until an agent has used it. */
   sharedMemory: { folder: string; usedBy: string[] } | null;
   recent: RunSummary[];
@@ -171,11 +173,40 @@ export interface Job {
 
 export type JobInput = Pick<Job, "name" | "type" | "agent" | "message" | "command" | "cron" | "enabled" | "check" | "replyTo">;
 
+/** Days are YYYY-MM-DD. */
+export interface Goal {
+  id: number;
+  agent: string;
+  title: string;
+  outcome: string;
+  status: GoalStatus;
+  start: string;
+  due: string | null;
+  measure: string | null;
+  target: number | null;
+  /** The latest reading of the measure, and the first. */
+  now: number | null;
+  first: number | null;
+  done: number;
+  open: number;
+  /** Tasks that need an answer, with why. */
+  waiting: { id: number; title: string; reason: string }[];
+  /** When the agent works on it, as a cron schedule. Null for only when asked. */
+  wake: string | null;
+}
+
+export interface GoalDetail {
+  plan: string;
+  tasks: { id: number; agent: string; title: string; details: string; status: TaskStatus; due: string | null; every: string | null; routine: RoutineProgress | null }[];
+  /** Newest first. */
+  log: { id: number; at: number; task: number | null; by: string; kind: LogKind; text: string; link: string | null; value: number | null }[];
+}
+
 export interface Problem {
   id: string;
   title: string;
   why: string;
-  page: "agent" | "jobs" | "mcp" | "skills" | "settings";
+  page: "agent" | "goals" | "jobs" | "mcp" | "skills" | "settings";
   /** Which agent, job or server it is about. */
   about?: string;
   /** It already happened, so it can be marked as seen. */

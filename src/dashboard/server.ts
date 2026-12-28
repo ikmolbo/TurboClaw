@@ -12,6 +12,7 @@ import type { Config } from "../config";
 import type { Bots } from "../channels/bots";
 import type { McpStatuses } from "../agents/executor";
 import type { OtherHarness } from "../agents/harness";
+import type { Goals } from "../lib/goals";
 import type { History } from "../lib/history";
 import { isInside } from "../lib/files";
 import { createLogger } from "../lib/logger";
@@ -49,6 +50,7 @@ export interface DashboardOptions {
   /** The settings TurboClaw is running with. */
   config: () => Config;
   history: History;
+  goals: Goals;
   bots: Bots;
   /** Apply settings that were just saved. */
   reload: () => Promise<void>;

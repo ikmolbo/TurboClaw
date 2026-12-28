@@ -365,6 +365,20 @@ describe("handleMessage() — routing to correct agent", () => {
     expect(lastStreamingOptions?.config).toBeDefined();
   });
 
+  test("leaves a note when a session for a goal records nothing itself", async () => {
+    const { Goals, goalsFile } = await import("../../src/lib/goals");
+    const goals = new Goals(goalsFile(tmpDir));
+    const { id } = goals.add("agent1", { agent: "agent1", title: "Grow" });
+    const work = (jobId?: string) => handleMessage(makeIncomingMessage({ agentId: "agent1", channel: "internal", jobId }), makeInternalConfig("agent1"), { queueDir: tmpDir, goals });
+    await work();
+    await work("goal-99"); // Deleted since: nothing to note, and nothing breaks
+    expect(goals.entries(id, ["auto"])).toEqual([]);
+    await work(`goal-${id}`);
+    expect(goals.entries(id, ["auto"])[0]!.text).toContain("It said: Hello from agent");
+    expect(lastStreamingOptions?.goals).toBe(goals);
+    goals.close();
+  });
+
   test("ignores message if agentId is not present in config", async () => {
     const config = makeInternalConfig("agent1");
     const message = makeIncomingMessage({ agentId: "unknown-agent" });

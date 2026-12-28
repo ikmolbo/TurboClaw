@@ -1,0 +1,524 @@
+/**
+ * Long-term goals: what an agent is working towards over days or weeks, its
+ * plan, its tasks, and what has been done so far.
+ *
+ * An agent forgets everything between sessions, so this is what it goes by. All
+ * agents share one database, which they change with `turboclaw goal` and
+ * `turboclaw task`. Each is given a brief, worked out from it, when it starts
+ * (see executor.ts), so knowing where things stand never depends on it
+ * remembering to look.
+ */
+
+import { Database } from "bun:sqlite";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+import type { Goal, GoalStatus, GoalTask, LogEntry, LogKind, RoutineProgress } from "./goal-types";
+
+export type * from "./goal-types";
+
+export class GoalError extends Error {}
+
+const SCHEMA = `
+  CREATE TABLE goals (
+    id INTEGER PRIMARY KEY, agent TEXT NOT NULL, title TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('draft','active','paused','done','dropped')),
+    start TEXT NOT NULL, due TEXT, plan TEXT NOT NULL DEFAULT '', measure TEXT, target REAL
+  );
+  CREATE TABLE tasks (
+    id INTEGER PRIMARY KEY, goal_id INTEGER NOT NULL REFERENCES goals(id), agent TEXT NOT NULL, title TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK (status IN ('todo','doing','waiting','done','dropped')), due TEXT, every TEXT
+  );
+  CREATE TABLE log (
+    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, day TEXT NOT NULL, goal_id INTEGER NOT NULL REFERENCES goals(id), task_id INTEGER REFERENCES tasks(id),
+    by TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, link TEXT, value REAL,
+    before TEXT -- the plan as it was, when it changes
+  );
+  CREATE TABLE briefed (session TEXT PRIMARY KEY, day TEXT NOT NULL, log_id INTEGER NOT NULL);
+  CREATE INDEX tasks_by_goal ON tasks(goal_id, status);
+  CREATE INDEX log_by_goal ON log(goal_id, id);
+  CREATE INDEX log_by_task ON log(task_id, kind);
+`;
+
+const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const asDate = (day: string) => new Date(`${day}T12:00:00Z`);
+const addDays = (day: string, n: number) => new Date(asDate(day).getTime() + n * 86_400_000).toISOString().slice(0, 10);
+const daysBetween = (from: string, to: string) => Math.round((asDate(to).getTime() - asDate(from).getTime()) / 86_400_000);
+const monday = (day: string) => addDays(day, -((asDate(day).getUTCDay() + 6) % 7));
+const isDay = (text: string) => /^\d{4}-\d{2}-\d{2}$/.test(text) && !isNaN(asDate(text).getTime()) && asDate(text).toISOString().slice(0, 10) === text;
+/** "Mon 28 Dec" */
+export const shortDay = (day: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(asDate(day)).replace(",", "");
+const oneLine = (text: string, max: number) => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+};
+
+export function goalsFile(baseDir = path.join(os.homedir(), ".turboclaw")): string {
+  return path.join(baseDir, "goals.db");
+}
+
+export class Goals {
+  private open?: Database;
+
+  /** The file is only made when the first goal is. */
+  constructor(private file: string, private timezone: () => string = () => "UTC", private now: () => Date = () => new Date()) {}
+
+  /** Null while there are no goals, so that asking doesn't create the file. */
+  private get db(): Database | null {
+    if (!this.open && fs.existsSync(this.file)) this.open = this.connect();
+    return this.open ?? null;
+  }
+
+  private connect(): Database {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const db = new Database(this.file, { create: true, strict: true });
+    // Several agents and the daemon use it at once: wait for each other, and never block reading
+    db.run("PRAGMA busy_timeout = 5000");
+    db.run("PRAGMA journal_mode = WAL");
+    db.run("PRAGMA foreign_keys = ON");
+    fs.chmodSync(this.file, 0o600);
+    db.transaction(() => {
+      const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
+      if (user_version > 1) throw new GoalError("The goals were saved by a newer version of TurboClaw. Update it first.");
+      if (user_version === 0) {
+        db.run(SCHEMA);
+        db.run("PRAGMA user_version = 1");
+      }
+    }).immediate();
+    return db;
+  }
+
+  close(): void {
+    this.open?.close();
+    this.open = undefined;
+  }
+
+  today(): string {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: this.timezone(), dateStyle: "short" }).format(this.now());
+  }
+
+  private all<T>(sql: string, ...values: (string | number | null)[]): T[] {
+    return (this.db?.query(sql).all(...values) ?? []) as T[];
+  }
+
+  /** Changes are made together with their log entry, or not at all. */
+  private change<T>(work: (db: Database) => T): T {
+    this.open ??= this.connect();
+    const db = this.open;
+    return db.transaction(() => work(db)).immediate();
+  }
+
+  private log(db: Database, entry: { goal: number; task?: number; by: string; kind: LogKind; text?: string; link?: string; value?: number; before?: string }): void {
+    db.query("INSERT INTO log (at, day, goal_id, task_id, by, kind, text, link, value, before) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(this.now().getTime(), this.today(), entry.goal, entry.task ?? null, entry.by, entry.kind, entry.text?.trim() ?? "", entry.link ?? null, entry.value ?? null, entry.before ?? null);
+  }
+
+  // ── Reading ───────────────────────────────────────────────────────────────
+
+  goals(): Goal[] {
+    return this.all<Goal>("SELECT * FROM goals ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'draft' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, id DESC");
+  }
+
+  goal(id: number): Goal {
+    const [goal] = this.all<Goal>("SELECT * FROM goals WHERE id = ?", id);
+    if (!goal) throw new GoalError(`There is no goal G${id}.`);
+    return goal;
+  }
+
+  /** Those with a date first, soonest first, then in the order they were added. */
+  tasks(goalId: number): GoalTask[] {
+    return this.all<GoalTask>("SELECT * FROM tasks WHERE goal_id = ? ORDER BY due IS NULL, due, id", goalId);
+  }
+
+  task(id: number): GoalTask {
+    const [task] = this.all<GoalTask>("SELECT * FROM tasks WHERE id = ?", id);
+    if (!task) throw new GoalError(`There is no task T${id}.`);
+    return task;
+  }
+
+  /** Newest first. */
+  entries(goalId: number, kinds?: LogKind[], limit = 1000): LogEntry[] {
+    const only = kinds ? `AND kind IN (${kinds.map((k) => `'${k}'`).join(",")})` : "";
+    return this.all<LogEntry>(`SELECT id, at, day, goal_id, task_id, by, kind, text, link, value FROM log WHERE goal_id = ? ${only} ORDER BY id DESC LIMIT ?`, goalId, limit);
+  }
+
+  /** Why a task is waiting, or what was last said about it. */
+  lastSaid(task: GoalTask): LogEntry | undefined {
+    return this.all<LogEntry>("SELECT * FROM log WHERE task_id = ? AND text != '' ORDER BY id DESC LIMIT 1", task.id)[0];
+  }
+
+  /** Everything that mentions all the words. */
+  search(words: string): LogEntry[] {
+    const parts = words.toLowerCase().split(/\s+/).filter(Boolean);
+    const said = "lower(l.text || ' ' || coalesce(l.link, '') || ' ' || coalesce(t.title, ''))";
+    return this.all<LogEntry>(
+      `SELECT l.*, coalesce(nullif(l.text, ''), t.title, '') AS text FROM log l LEFT JOIN tasks t ON t.id = l.task_id
+       WHERE l.kind != 'started' AND ${parts.map(() => `instr(${said}, ?) > 0`).join(" AND ") || "0"} ORDER BY l.id DESC LIMIT 50`,
+      ...parts
+    );
+  }
+
+  /** How a repeated task is going. Days when the goal wasn't active don't count as missed. */
+  routine(task: GoalTask, goal = this.goal(task.goal_id)): RoutineProgress {
+    const today = this.today();
+    const every = task.every ?? "day";
+    const isWeekly = every === "week";
+    const isIts = (day: string) => {
+      if (every === "day") return true;
+      const n = asDate(day).getUTCDay();
+      return every === "weekday" ? n >= 1 && n <= 5 : every.split(",").includes(DAY_NAMES[n]!);
+    };
+    const period = (day: string) => (isWeekly ? monday(day) : day);
+    /** One day for each time it should be done. */
+    const times = (from: string, to: string) => {
+      const found: string[] = [];
+      for (let day = from; day <= to; day = addDays(day, 1)) {
+        if (isWeekly ? found.at(-1) !== period(day) : isIts(day)) found.push(period(day));
+      }
+      return [...new Set(found)];
+    };
+
+    const doneOn = this.all<{ day: string }>("SELECT day FROM log WHERE task_id = ? AND kind = 'done'", task.id).map((e) => e.day);
+    const statuses = this.entries(goal.id, ["status"]).reverse();
+    const wasActive = (day: string) => statuses.filter((s) => s.day <= day).at(-1)?.text === "active";
+    const [added] = this.all<{ day: string }>("SELECT min(day) AS day FROM log WHERE task_id = ?", task.id);
+    const from = [goal.start, added?.day ?? goal.start].sort().at(-1)!;
+
+    const before = times(from, addDays(today, -1)).filter((p) => p !== period(today) && (isWeekly ? wasActive(addDays(p, 6)) : wasActive(p)));
+    const doneBefore = doneOn.filter((day) => period(day) !== period(today)).length;
+    const isDoneNow = doneOn.some((day) => period(day) === period(today));
+    const isDueNow = isIts(today) || isWeekly;
+    const left = goal.due ? times(today, goal.due).length - (isDoneNow && isDueNow ? 1 : 0) : null;
+    return { isDoneNow, isDueNow, done: doneOn.length, missed: Math.max(0, before.length - doneBefore), left: left === null ? null : Math.max(0, left) };
+  }
+
+  /** What there is for this agent to do now: started, due, not dated, or not yet done this time round. */
+  private ready(goal: Goal, agent: string): GoalTask[] {
+    const today = this.today();
+    return this.tasks(goal.id).filter((t) => {
+      if (t.agent !== agent || (t.status !== "todo" && t.status !== "doing")) return false;
+      if (t.every) {
+        const { isDoneNow, isDueNow } = this.routine(t, goal);
+        return isDueNow && !isDoneNow;
+      }
+      return t.status === "doing" || !t.due || t.due <= today;
+    });
+  }
+
+  /** Whether waking the goal's agent now would be any use. */
+  hasWork(id: number): boolean {
+    const goal = this.goal(id);
+    if (goal.status !== "active") return false;
+    if (goal.due && this.today() > goal.due) return true; // Time to say how it went
+    const open = this.tasks(id).filter((t) => t.status !== "done" && t.status !== "dropped");
+    return !open.length || this.ready(goal, goal.agent).length > 0;
+  }
+
+  // ── Changing ──────────────────────────────────────────────────────────────
+
+  private day(text: string | undefined, what: string): string | null {
+    if (!text) return null;
+    if (!isDay(text)) throw new GoalError(`Write ${what} as YYYY-MM-DD.`);
+    return text;
+  }
+
+  add(by: string, input: { agent: string; title: string; outcome?: string; start?: string; due?: string; plan?: string; measure?: string; target?: number }): Goal {
+    if (!input.title.trim()) throw new GoalError("Give the goal a title.");
+    const start = this.day(input.start, "the start") ?? this.today();
+    const due = this.day(input.due, "the end");
+    if (due && due < start) throw new GoalError("It ends before it starts.");
+    if (input.target !== undefined && !input.measure) throw new GoalError("Say what the target measures, with --measure.");
+    return this.change((db) => {
+      const { id } = db.query("INSERT INTO goals (agent, title, outcome, status, start, due, plan, measure, target) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?) RETURNING id")
+        .get(input.agent, input.title.trim(), input.outcome?.trim() ?? "", start, due, input.plan?.trim() ?? "", input.measure?.trim() || null, input.target ?? null) as { id: number };
+      this.log(db, { goal: id, by, kind: "status", text: "draft" });
+      return this.goal(id);
+    });
+  }
+
+  setStatus(by: string, id: number, status: GoalStatus, why = ""): Goal {
+    const goal = this.goal(id);
+    if (goal.status === status) return goal;
+    return this.change((db) => {
+      db.query("UPDATE goals SET status = ? WHERE id = ?").run(status, id);
+      // An agreed plan starts when it's agreed, not when it was first written down
+      if (goal.status === "draft" && status === "active" && goal.start < this.today()) db.query("UPDATE goals SET start = ? WHERE id = ?").run(this.today(), id);
+      this.log(db, { goal: id, by, kind: "status", text: status });
+      if (why.trim()) this.log(db, { goal: id, by, kind: "decision", text: why });
+      return this.goal(id);
+    });
+  }
+
+  edit(by: string, id: number, input: { title?: string; outcome?: string; due?: string; measure?: string; target?: number }, why = ""): Goal {
+    const goal = this.goal(id);
+    const next = {
+      title: input.title?.trim() || goal.title, outcome: input.outcome?.trim() ?? goal.outcome, due: input.due === undefined ? goal.due : this.day(input.due, "the end"),
+      measure: input.measure?.trim() ?? goal.measure, target: input.target ?? goal.target,
+    };
+    const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => next[k] !== goal[k]);
+    if (!changed.length) return goal;
+    return this.change((db) => {
+      db.query("UPDATE goals SET title = ?, outcome = ?, due = ?, measure = ?, target = ? WHERE id = ?").run(next.title, next.outcome, next.due, next.measure, next.target, id);
+      this.log(db, { goal: id, by, kind: "decision", text: `Changed ${changed.map((k) => `${k} from “${goal[k] ?? "none"}” to “${next[k] ?? "none"}”`).join(", ")}${why ? `: ${why}` : ""}` });
+      return this.goal(id);
+    });
+  }
+
+  /** The old plan is kept. `expected` is the plan the change was made to, so that nobody else's is lost. */
+  setPlan(by: string, id: number, plan: string, why: string, expected?: string): void {
+    this.change((db) => {
+      const goal = this.goal(id);
+      if (expected !== undefined && expected !== goal.plan) throw new GoalError("The plan changed while you were editing it. Copy your changes, then reload the page.");
+      if (goal.plan === plan.trim()) return;
+      db.query("UPDATE goals SET plan = ? WHERE id = ?").run(plan.trim(), id);
+      this.log(db, { goal: id, by, kind: "plan", text: why, before: goal.plan });
+    });
+  }
+
+  addTask(by: string, goalId: number, input: { title: string; agent?: string; details?: string; due?: string; every?: string }): GoalTask {
+    const goal = this.goal(goalId);
+    if (!input.title.trim()) throw new GoalError("Give the task a title.");
+    const every = input.every?.toLowerCase().replace(/\s/g, "") || null;
+    if (every && !["day", "weekday", "week"].includes(every) && !every.split(",").every((d) => DAY_NAMES.includes(d))) {
+      throw new GoalError("Use --every day, weekday, week, or days such as mon,thu.");
+    }
+    const due = this.day(input.due, "the date");
+    if (every && due) throw new GoalError("A repeated task has no date of its own. It goes on until the goal ends.");
+    return this.change((db) => {
+      const { id } = db.query("INSERT INTO tasks (goal_id, agent, title, details, status, due, every) VALUES (?, ?, ?, ?, 'todo', ?, ?) RETURNING id")
+        .get(goalId, input.agent ?? goal.agent, input.title.trim(), input.details?.trim() ?? "", due, every) as { id: number };
+      this.log(db, { goal: goalId, task: id, by, kind: "note" });
+      return this.task(id);
+    });
+  }
+
+  editTask(id: number, input: { title?: string; details?: string; due?: string; agent?: string }): GoalTask {
+    const task = this.task(id);
+    if (input.due && task.every) throw new GoalError("A repeated task has no date of its own. It goes on until the goal ends.");
+    const due = input.due === undefined ? task.due : this.day(input.due, "the date");
+    return this.change((db) => {
+      db.query("UPDATE tasks SET title = ?, details = ?, due = ?, agent = ? WHERE id = ?").run(input.title?.trim() || task.title, input.details?.trim() ?? task.details, due, input.agent ?? task.agent, id);
+      return this.task(id);
+    });
+  }
+
+  /** Take a task on. Only one agent can, however many ask at once. */
+  startTask(by: string, id: number): GoalTask {
+    return this.change((db) => {
+      const task = this.task(id);
+      if (task.status === "done" || task.status === "dropped") throw new GoalError(`T${id} is already ${task.status}.`);
+      if (task.status === "doing" && !task.every) {
+        const [started] = this.all<LogEntry>("SELECT * FROM log WHERE task_id = ? AND kind = 'started' ORDER BY id DESC LIMIT 1", id);
+        if (started && started.by !== by) throw new GoalError(`${started.by} started T${id} on ${shortDay(started.day)}.`);
+      }
+      db.query("UPDATE tasks SET status = 'doing' WHERE id = ?").run(id);
+      this.log(db, { goal: task.goal_id, task: id, by, kind: "started" });
+      return this.task(id);
+    });
+  }
+
+  /** A repeated task is ready for its next time. Any other is over. */
+  finishTask(by: string, id: number, result: string, link?: string): GoalTask {
+    return this.change((db) => {
+      const task = this.task(id);
+      if (!result.trim()) throw new GoalError("Say what was done, in a sentence. It's all the next session will know.");
+      if (!task.every && task.status === "done") throw new GoalError(`T${id} is already done.`);
+      if (task.every && this.routine(task).isDoneNow) throw new GoalError(`T${id} is already done for ${task.every === "week" ? "this week" : "today"}. To add to it, use: turboclaw goal log G${task.goal_id}`);
+      db.query("UPDATE tasks SET status = ? WHERE id = ?").run(task.every ? "todo" : "done", id);
+      this.log(db, { goal: task.goal_id, task: id, by, kind: "done", text: result, link });
+      return this.task(id);
+    });
+  }
+
+  waitTask(by: string, id: number, reason: string): void {
+    if (!reason.trim()) throw new GoalError("Say what it's waiting for.");
+    this.change((db) => {
+      const task = this.task(id);
+      db.query("UPDATE tasks SET status = 'waiting' WHERE id = ?").run(id);
+      this.log(db, { goal: task.goal_id, task: id, by, kind: "waiting", text: reason });
+    });
+  }
+
+  /** Whatever it was waiting for has come. */
+  answerTask(by: string, id: number, answer: string): void {
+    if (!answer.trim()) throw new GoalError("Write an answer.");
+    this.change((db) => {
+      const task = this.task(id);
+      if (task.status !== "waiting") throw new GoalError(`T${id} isn't waiting for anything.`);
+      db.query("UPDATE tasks SET status = 'todo' WHERE id = ?").run(id);
+      this.log(db, { goal: task.goal_id, task: id, by, kind: "answer", text: answer });
+    });
+  }
+
+  dropTask(by: string, id: number, why: string): void {
+    this.change((db) => {
+      const task = this.task(id);
+      db.query("UPDATE tasks SET status = 'dropped' WHERE id = ?").run(id);
+      this.log(db, { goal: task.goal_id, task: id, by, kind: "decision", text: `Dropped “${task.title}”${why.trim() ? `: ${why.trim()}` : ""}` });
+    });
+  }
+
+  note(by: string, goalId: number, text: string, kind: "note" | "decision" | "auto" = "note"): void {
+    if (!text.trim()) throw new GoalError("Write something to record.");
+    this.goal(goalId);
+    this.change((db) => this.log(db, { goal: goalId, by, kind, text }));
+  }
+
+  measured(by: string, goalId: number, value: number, text = ""): void {
+    const goal = this.goal(goalId);
+    if (!goal.measure) throw new GoalError(`G${goalId} has no measure. Give it one with: turboclaw goal edit G${goalId} --measure "…"`);
+    if (!Number.isFinite(value)) throw new GoalError("Give a number.");
+    this.change((db) => this.log(db, { goal: goalId, by, kind: "measure", text, value }));
+  }
+
+  // ── What agents are told ──────────────────────────────────────────────────
+
+  private lastLogId(): number {
+    return this.all<{ id: number }>("SELECT coalesce(max(id), 0) AS id FROM log")[0]?.id ?? 0;
+  }
+
+  /**
+   * The brief for a session, if it needs one: when it starts, on the first
+   * message of each day, and after anyone else has changed something. What the
+   * agent changed itself it already knows.
+   */
+  briefFor(agent: string, session: string): string | null {
+    if (!this.db) return null;
+    const today = this.today();
+    const [last] = this.all<{ day: string; log_id: number }>("SELECT day, log_id FROM briefed WHERE session = ?", session);
+    if (last?.day === today) {
+      const [changed] = this.all(
+        `SELECT 1 FROM log l JOIN goals g ON g.id = l.goal_id WHERE l.id > ? AND l.by != ?
+         AND (g.agent = ? OR EXISTS (SELECT 1 FROM tasks t WHERE t.goal_id = g.id AND t.agent = ?)) LIMIT 1`,
+        last.log_id, agent, agent, agent
+      );
+      if (!changed) return null;
+    }
+    const brief = this.brief(agent);
+    if (!brief) return null;
+    this.change((db) => {
+      db.query("INSERT OR REPLACE INTO briefed VALUES (?, ?, ?)").run(session, today, this.lastLogId());
+      db.query("DELETE FROM briefed WHERE day < ?").run(addDays(today, -60));
+    });
+    return brief;
+  }
+
+  /** Where this agent's goals stand today. Null if it has none. */
+  brief(agent: string): string | null {
+    const goals = this.goals();
+    const active = goals.filter((g) => g.status === "active" && (g.agent === agent || this.tasks(g.id).some((t) => t.agent === agent && t.status !== "done" && t.status !== "dropped")));
+    const quiet = goals.filter((g) => g.agent === agent && (g.status === "draft" || g.status === "paused"));
+    if (!active.length && !quiet.length) return null;
+
+    const parts = [`Where your long-term goals stand on ${shortDay(this.today())}, from TurboClaw's records. Go by this rather than what you remember.`];
+    for (const goal of active) parts.push(this.briefOne(goal, agent, active.length));
+    if (quiet.length) parts.push(quiet.map((g) => `G${g.id} ${g.title}: ${g.status === "draft" ? "not agreed yet, so don't start on it" : "paused, so leave it"}.`).join("\n"));
+    if (active.length) {
+      parts.push([
+        "If you've been asked about something else, do that: this is only for when you work on a goal.",
+        "You won't remember this session, and the next one will know only what you record. As you go:",
+        "- turboclaw task start T1, then turboclaw task done T1 \"what you did\" --link <where it is>",
+        "- turboclaw task wait T1 \"what you need\" when only your person can move it on, and tell them",
+        "- turboclaw task answer T1 \"what they said\" when they do",
+        "- turboclaw goal log G1 \"…\" for what the next session should know, with --decision for a choice and why",
+        "- turboclaw goal help for the rest, such as adding tasks and changing the plan",
+      ].join("\n"));
+    }
+    return `<goals>\n${parts.join("\n\n")}\n</goals>`;
+  }
+
+  private briefOne(goal: Goal, agent: string, goals: number): string {
+    const today = this.today();
+    const lines: string[] = [];
+    const list = (title: string, items: string[], max = 8) => {
+      if (!items.length) return;
+      lines.push(`${title}:`, ...items.slice(0, max).map((i) => `- ${i}`));
+      if (items.length > max) lines.push(`- and ${items.length - max} more`);
+    };
+
+    let when = `started ${shortDay(goal.start)}, with no end date`;
+    if (goal.start > today) when = `starts ${shortDay(goal.start)}`;
+    else if (goal.due && today > goal.due) when = `ENDED ${shortDay(goal.due)}. Work out how it went, tell your person, then: turboclaw goal done G${goal.id} "how it went"`;
+    else if (goal.due) when = `day ${daysBetween(goal.start, today) + 1} of ${daysBetween(goal.start, goal.due) + 1}, ends ${shortDay(goal.due)}`;
+    lines.push(`# G${goal.id} ${goal.title}`, `${when[0]!.toUpperCase()}${when.slice(1)}${goal.agent === agent ? "" : `. ${goal.agent} leads this, and you have tasks in it`}`);
+    if (goal.outcome) lines.push(`Aim: ${oneLine(goal.outcome, 500)}`);
+    if (goal.measure) {
+      const readings = this.entries(goal.id, ["measure"]);
+      const [now, first] = [readings[0], readings.at(-1)];
+      lines.push(`Measure: ${goal.measure}${goal.target === null ? "" : `, target ${goal.target}`}. ${now ? `Latest ${now.value} on ${shortDay(now.day)}${first && first !== now ? `, from ${first.value} on ${shortDay(first.day)}` : ""}` : "Not measured yet"}. Record it with: turboclaw goal measure G${goal.id} <number>`);
+    }
+    if (goal.plan) {
+      const max = Math.max(800, Math.floor(3000 / goals));
+      lines.push(goal.plan.length > max ? `Plan (the start of it: turboclaw goal show G${goal.id} has the rest):\n${goal.plan.slice(0, max)}…` : `Plan:\n${goal.plan}`);
+    } else if (goal.agent === agent) lines.push(`There is no plan yet. Write one, and agree it with your person: turboclaw goal plan G${goal.id} --file <file> --why "first plan"`);
+
+    const open = this.tasks(goal.id).filter((t) => t.status !== "done" && t.status !== "dropped");
+    const mine = open.filter((t) => t.agent === agent);
+    const said = (t: GoalTask) => {
+      const last = this.lastSaid(t);
+      return last ? ` — ${last.kind === "answer" ? "answered: " : ""}${oneLine(last.text, 300)}` : "";
+    };
+    const describe = (t: GoalTask) => `T${t.id} ${oneLine(t.title, 200)}${t.details ? ` (${oneLine(t.details, 300)})` : ""}`;
+    const routines = mine.filter((t) => t.every && t.status !== "waiting").map((t) => ({ t, p: this.routine(t, goal) }));
+    list("Regular work", routines.map(({ t, p }) => {
+      const week = t.every === "week" ? "this week" : "today";
+      const last = this.lastSaid(t);
+      const now = p.isDoneNow ? `DONE ${week}` : p.isDueNow ? `NOT DONE yet ${week}` : "not one of its days";
+      return `${describe(t)}, every ${t.every}: ${now}. ${p.done} done so far${p.missed ? `, ${p.missed} missed` : ""}${p.left === null ? "" : `, ${p.left} to go`}${last?.kind === "answer" ? said(t) : ""}`;
+    }));
+    const once = mine.filter((t) => !t.every);
+    list("Started, not finished", once.filter((t) => t.status === "doing").map((t) => describe(t) + said(t)));
+    const todo = once.filter((t) => t.status === "todo");
+    list("Overdue", todo.filter((t) => t.due && t.due < today).map((t) => `${describe(t)}, due ${shortDay(t.due!)}${said(t)}`));
+    list("Due today", todo.filter((t) => t.due === today).map((t) => describe(t) + said(t)));
+    list("Next, in order", todo.filter((t) => !t.due).map((t) => describe(t) + said(t)), 5);
+    list("Later", todo.filter((t) => t.due && t.due > today).map((t) => `${describe(t)}, ${shortDay(t.due!)}`), 5);
+    list("Waiting, so leave these unless you have the answer", mine.filter((t) => t.status === "waiting").map((t) => describe(t) + said(t)));
+    list("Other agents are doing", open.filter((t) => t.agent !== agent).map((t) => `${describe(t)}: ${t.agent}, ${t.status}`), 5);
+    if (!open.length) lines.push("No tasks are left. Add the next ones from the plan, or finish the goal.");
+
+    const entry = (e: LogEntry) => `${shortDay(e.day)}${e.by === agent ? "" : ` (${e.by})`}: ${oneLine(e.text, 300)}${e.link ? ` ${e.link}` : ""}`;
+    const done = this.entries(goal.id, ["done"]);
+    list(`Finished so far (${done.length}; turboclaw goal results G${goal.id} lists them all, turboclaw goal search finds things)`, done.slice(0, 7).map(entry));
+    list("Latest decisions", this.entries(goal.id, ["decision", "plan"], 5).filter((e) => e.text).map(entry));
+    list("Latest notes", this.entries(goal.id, ["note", "auto"], 20).filter((e) => e.text).slice(0, 5).map(entry));
+    return lines.join("\n");
+  }
+
+  // ── Keeping it safe ───────────────────────────────────────────────────────
+
+  /** Whether this agent has recorded anything about a goal since a moment ago. */
+  recordedSince(goalId: number, agent: string, at: number): boolean {
+    return this.all("SELECT 1 FROM log WHERE goal_id = ? AND by = ? AND kind != 'auto' AND at >= ? LIMIT 1", goalId, agent, at).length > 0;
+  }
+
+  /** A copy for each of the last few days, which is also safe to back up: copying the live file might not be. */
+  backUp(keep = 7): void {
+    if (!this.db) return;
+    const dir = path.join(path.dirname(this.file), "state", "goals-backup");
+    const copy = path.join(dir, `${this.today()}.db`);
+    if (fs.existsSync(copy)) return;
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.rmSync(`${copy}.tmp`, { force: true });
+    this.db.query("VACUUM INTO ?").run(`${copy}.tmp`);
+    fs.chmodSync(`${copy}.tmp`, 0o600);
+    fs.renameSync(`${copy}.tmp`, copy);
+    const copies = fs.readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
+    for (const old of copies.slice(0, -keep)) fs.rmSync(path.join(dir, old));
+  }
+}
+
+/** Which goal a job is for, from the job's id. */
+export function goalOfJob(jobId: string | undefined): number | null {
+  const id = jobId?.match(/^goal-(\d+)$/)?.[1];
+  return id ? Number(id) : null;
+}
+
+/** After a session that TurboClaw started for a goal: if the agent recorded nothing, say so for the next one. */
+export function noteSession(goals: Goals, goalId: number, agent: string, startedAt: number, result: { success: boolean; output?: string; error?: string }): void {
+  if (result.success && goals.recordedSince(goalId, agent, startedAt)) return;
+  const said = result.output?.replace(/\s+/g, " ").trim().slice(0, 600);
+  const how = result.success ? "This session ended without recording anything" : `This session failed (${(result.error ?? "unknown error").replace(/\s+/g, " ").slice(0, 200)}), so check what was left half done`;
+  goals.note("turboclaw", goalId, `${how}.${said ? ` It said: ${said}` : ""}`, "auto");
+}

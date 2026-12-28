@@ -25,6 +25,7 @@ import {
 import { executePrompt, executePromptStreaming, type McpStatuses, type StreamingHandle } from "../agents/executor";
 import { TelegramStreamer } from "../channels/telegram";
 import { Bots } from "../channels/bots";
+import { Goals, goalOfJob, goalsFile, noteSession } from "../lib/goals";
 import { describeStep, History, type Run } from "../lib/history";
 import { stopCommands } from "../lib/processes";
 import { getOrCreateSessionId, readSessionId, writeSessionId } from "../lib/sessions";
@@ -208,6 +209,7 @@ export async function handleMessage(
     activeExecutions?: Map<string, { handle: StreamingHandle; sessionId: string }>;
     interruptedAgents?: Set<string>;
     history?: History;
+    goals?: Goals;
     onMcpStatus?: (agentId: string, servers: McpStatuses) => void;
   }
 ): Promise<void> {
@@ -257,7 +259,19 @@ export async function handleMessage(
     isNewSession = result.isNew;
   }
 
-  const execOptions = { agentId, config, reset: shouldReset, sessionId, isNewSession };
+  const execOptions = { agentId, config, reset: shouldReset, sessionId, isNewSession, goals: options?.goals };
+
+  // A session that was for a goal always leaves something for the next one to go by
+  const startedAt = Date.now();
+  const goalId = goalOfJob(message.jobId);
+  const noteGoal = (result: { success: boolean; output?: string; error?: string }) => {
+    if (goalId === null || !options?.goals) return;
+    try {
+      noteSession(options.goals, goalId, agentId, startedAt, result);
+    } catch (error) {
+      logger.error("Could not record how work on the goal went", error);
+    }
+  };
 
   const run = options?.history?.start({
     agentId,
@@ -324,8 +338,10 @@ export async function handleMessage(
           options?.activeExecutions?.delete(agentId);
 
           // If this agent was interrupted, clean up and send "Interrupted." instead
-          if (options?.interruptedAgents?.has(agentId)) {
-            options.interruptedAgents.delete(agentId);
+          const wasInterrupted = options?.interruptedAgents?.has(agentId);
+          noteGoal(wasInterrupted ? { ...result, success: false, error: "it was stopped" } : result);
+          if (wasInterrupted) {
+            options!.interruptedAgents!.delete(agentId);
             run?.end({ status: "stopped", reply: result.output, usage: result.usage });
             logger.info("Execution interrupted", { agentId });
             if (streamer) {
@@ -358,6 +374,7 @@ export async function handleMessage(
         onError: async (error: Error) => {
           options?.activeExecutions?.delete(agentId);
           run?.end({ status: "failed", error: error.message });
+          noteGoal({ success: false, error: error.message });
           logger.error("Executor error", error);
           await deliver(streamer, failureMessage(error.message));
           resolve();
@@ -438,6 +455,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
     await initializeQueue(queueDir);
 
     const history = new History(path.join(baseDir, "history"), () => config.history_days);
+    const goals = new Goals(goalsFile(baseDir), () => config.timezone);
 
     // Start Telegram bots for agents with telegram config
     const bots = new Bots();
@@ -521,7 +539,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
           prepare: (harness) => prepareHarness(harness),
           models: (harness, name, provider) => listModels(harness, findHarness(harness)!, name, provider),
         };
-        dashboard = startDashboard({ baseDir, configPath, tasksDir, queueDir, config: () => config, history, bots, reload: reloadConfig, power, harnesses });
+        dashboard = startDashboard({ baseDir, configPath, tasksDir, queueDir, config: () => config, history, goals, bots, reload: reloadConfig, power, harnesses });
       } catch (error) {
         // Its address may not be ready yet, soon after the machine starts
         logger.error("The dashboard could not start. Trying again in a minute", error);
@@ -561,6 +579,11 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
       if (reloadNow - lastConfigReload >= CONFIG_RELOAD_INTERVAL_MS) {
         lastConfigReload = reloadNow;
         try {
+          goals.backUp();
+        } catch (error) {
+          logger.error("Could not back up the goals", error);
+        }
+        try {
           await reloadConfig();
           await openDashboard();
         } catch (error) {
@@ -583,7 +606,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
           const bot = bots.get(agentId);
           handleMessage(queued.message, config, {
             queueDir, resetDir, bot,
-            activeExecutions, interruptedAgents, history,
+            activeExecutions, interruptedAgents, history, goals,
             onMcpStatus: (id, servers) => dashboard?.recordMcp(id, servers),
           })
             .catch((err) => {

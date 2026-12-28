@@ -45,6 +45,7 @@ dashboard:
 
 let dash: any;
 let history: any;
+let goals: any;
 let paused = false;
 let reloads = 0;
 let prepared: string[] = [];
@@ -71,10 +72,14 @@ async function agentInput(id: string, changes: object = {}) {
   return { name: a.name, about: a.about, provider: a.provider, model: a.model, folder: a.folder, memory: a.memory, skills: a.skills, mcp: a.mcp, heartbeat: a.heartbeat, files: {}, ...changes };
 }
 
-afterAll(() => dash?.stop());
+afterAll(() => {
+  dash?.stop();
+  goals?.close();
+});
 
 beforeEach(async () => {
   dash?.stop();
+  goals?.close();
   fs.rmSync(base, { recursive: true, force: true });
   fs.mkdirSync(skillsOf("sam"), { recursive: true });
   fs.mkdirSync(tasksDir, { recursive: true });
@@ -84,6 +89,7 @@ beforeEach(async () => {
 
   const { loadConfig } = await import("../../src/config/index");
   const { History } = await import("../../src/lib/history");
+  const { Goals, goalsFile } = await import("../../src/lib/goals");
   const { startDashboard } = await import("../../src/dashboard/server");
   let config = await loadConfig(configPath);
   config.dashboard!.port = 0;
@@ -92,8 +98,9 @@ beforeEach(async () => {
   prepared = [];
   installState = { ready: true };
   history = new History(path.join(base, "history"));
+  goals = new Goals(goalsFile(base));
   dash = startDashboard({
-    baseDir: base, configPath, tasksDir, queueDir, history, bots,
+    baseDir: base, configPath, tasksDir, queueDir, history, goals, bots,
     config: () => config,
     reload: async () => { reloads++; config = await loadConfig(configPath); },
     power: { startedAt: 1, paused: () => paused, restarting: () => false, stop: async () => { paused = true; }, start: async () => { paused = false; }, restart: () => {} },
@@ -365,7 +372,8 @@ describe("MCP servers", () => {
   const script = path.join(import.meta.dir, "fake-mcp.ts");
 
   test("add, test, rename and delete, keeping its keys and the agents using it", async () => {
-    const target = `${process.execPath} '${script}'`;
+    const { joinCommand } = await import("../../src/dashboard/api");
+    const target = joinCommand([process.execPath, script]);
     expect((await call("POST", "mcp", { id: "fake", about: "For testing", kind: "command", target, keys: { FAKE_KEY: "key-secret-value-7777" }, keep: [] })).status).toBe(200);
     await call("PUT", "agents/sam", await agentInput("sam", { mcp: ["fake"] }));
     expect((await call("POST", "mcp/fake/test", {})).body.tools).toEqual(["say_hello"]);
@@ -579,4 +587,39 @@ test("undo refuses when something newer would be lost", async () => {
   expect((await state()).agents[0].name).toBe("Two");
   expect((await call("GET", "changes")).body.map((c: any) => c.undoable)).toEqual([true, false]);
   expect(reloads).toBeGreaterThan(1);
+});
+
+describe("goals", () => {
+  test("are shown, with what needs an answer", async () => {
+    expect((await state()).goals).toEqual([]);
+    const { id } = goals.add("sam", { agent: "sam", title: "Grow", plan: "Write daily", measure: "visits", target: 50 });
+    const task = goals.addTask("sam", id, { title: "Write", every: "day" });
+    expect((await call("PUT", `goals/${id}/status`, { status: "active" })).status).toBe(200);
+    goals.measured("sam", id, 10);
+    goals.waitTask("sam", task.id, "About what?");
+    const s = await state();
+    expect(s.goals[0]).toMatchObject({ title: "Grow", status: "active", now: 10, done: 0, open: 1, waiting: [{ id: task.id, title: "Write", reason: "About what?" }] });
+    expect(s.problems[0]).toMatchObject({ title: "Sam is waiting for an answer", page: "goals", about: String(id) });
+
+    expect((await call("POST", `goal-tasks/${task.id}/answer`, { answer: "" })).status).toBe(400);
+    expect((await call("POST", `goal-tasks/${task.id}/answer`, { answer: "Genealogy" })).status).toBe(200);
+    expect((await state()).problems).toEqual([]);
+    const { body } = await call("GET", `goals/${id}`);
+    expect(body).toMatchObject({ plan: "Write daily", tasks: [{ title: "Write", status: "todo", routine: { isDoneNow: false } }] });
+    expect(body.log[0]).toMatchObject({ kind: "answer", by: "person", text: "Genealogy" });
+    expect((await call("GET", "goals/99")).status).toBe(400);
+  });
+
+  test("a plan can be edited, but not over someone else's change, and finishing stops the job", async () => {
+    const { id } = goals.add("sam", { agent: "sam", title: "Grow", plan: "A" });
+    expect((await call("PUT", `goals/${id}/plan`, { plan: "B", why: "Better", before: "A" })).status).toBe(200);
+    expect((await call("PUT", `goals/${id}/plan`, { plan: "C", why: "", before: "A" })).status).toBe(400);
+    const job = path.join(tasksDir, `goal-${id}.yaml`);
+    fs.writeFileSync(job, `name: Goal\nschedule: "0 9 * * *"\naction:\n  type: agent-message\n  agent: sam\n  message: Work\nenabled: true\n`);
+    await call("PUT", `goals/${id}/status`, { status: "active" });
+    expect((await state()).goals[0].wake).toBe("0 9 * * *");
+    expect((await call("PUT", `goals/${id}/status`, { status: "nonsense" })).status).toBe(400);
+    await call("PUT", `goals/${id}/status`, { status: "done" });
+    expect(fs.existsSync(job)).toBe(false);
+  });
 });

@@ -331,6 +331,26 @@ describe("executor — executePrompt()", () => {
     expect(contextValue.toLowerCase()).toMatch(/system|macos|linux|windows/i);
   });
 
+  test("puts where the agent's goals stand before the message, but not before a command", async () => {
+    const asked: string[] = [];
+    const goals = { briefFor: (agent: string, session: string) => { asked.push(`${agent} ${session}`); return "<goals>G1</goals>"; } } as any;
+    const sent = async (message: string, extra: object = { goals }) => {
+      spawnMock.mockImplementationOnce((_cmd, args, options) => {
+        lastSpawnArgs = args;
+        const proc = makeFakeProc();
+        setImmediate(() => proc._triggerExit());
+        return proc;
+      });
+      await executePrompt(WORK_DIR, message, { agentId: "sam", sessionId: "s1", isNewSession: true, ...extra });
+      return lastSpawnArgs.at(-1);
+    };
+    expect(await sent("hello")).toBe("<goals>G1</goals>\n\nhello");
+    expect(asked).toEqual(["sam s1"]);
+    expect(await sent("/compact")).toBe("/compact");
+    expect(await sent("hello", {})).toBe("hello");
+    expect(await sent("hello", { goals: { briefFor: () => { throw new Error("broken"); } } })).toBe("hello");
+  });
+
   test("tells an agent about its files folder", async () => {
     const fs = await import("fs");
     const dir = fs.mkdtempSync("/tmp/executor-files-");

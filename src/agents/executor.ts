@@ -9,6 +9,7 @@ import type { Config } from "../config";
 import { ensureFilesDir } from "../lib/files";
 import { mcpArgs } from "../lib/mcp";
 import type { Usage } from "../lib/history";
+import type { Goals } from "../lib/goals";
 import { DRAIN_MS } from "../lib/processes";
 import { isNewToClaude } from "../lib/harness-sessions";
 import { agentHarness, ensureHarness, findHarness, harnessTitle, installCommand, type OtherHarness } from "./harness";
@@ -73,7 +74,7 @@ export function findClaudePath(): string {
 /**
  * Build a system context string with date, timezone, and OS info
  */
-function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], filesDir?: string | null): string {
+function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], filesDir?: string | null, hasGoals = false): string {
   // "Wednesday 18th February 2026"
   const dateStr = format(new Date(), "EEEE do MMMM yyyy");
 
@@ -95,6 +96,9 @@ function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], files
   }
   if (filesDir) {
     context += `\n\nAttachments people send you are saved in ${filesDir}. Keep other files you download or make there too, unless your instructions give them another place. Name them yyyymmdd-lowercase-filename.ext, such as ${format(new Date(), "yyyyMMdd")}-sales-report.pdf, starting with the date you save them.`;
+  }
+  if (hasGoals) {
+    context += "\n\nFor work that will go on for days or weeks, keep a goal, so that each session carries on where the last one stopped. Before you set one up, run: turboclaw goal help";
   }
   if (folders.length > 0) {
     context += "\n\nBesides your working directory, you can use these folders. If one has an AGENTS.md or CLAUDE.md, read it before working there.";
@@ -123,6 +127,25 @@ export interface ExecuteOptions {
   sessionId?: string;
   /** When true, use --session-id (new session). When false, use --resume (continue). */
   isNewSession?: boolean;
+  /** Where the agent's long-term goals are kept. */
+  goals?: Goals;
+}
+
+/**
+ * The message, with where the agent's goals stand in front when it needs telling.
+ * It isn't part of the system prompt, because changing that during a
+ * conversation means paying for the whole of it again.
+ */
+function withGoals(message: string, { goals, agentId, sessionId }: ExecuteOptions): string {
+  // A command such as /compact only works at the very start
+  if (!goals || !agentId || !sessionId || message.startsWith("/")) return message;
+  try {
+    const brief = goals.briefFor(agentId, sessionId);
+    return brief ? `${brief}\n\n${message}` : message;
+  } catch (error) {
+    logger.error("Could not work out where the goals stand", error);
+    return message;
+  }
 }
 
 /** The environment every harness gets: ours, the settings', and who the agent is. */
@@ -156,7 +179,7 @@ function executeElsewhere(harness: OtherHarness, workingDirectory: string, messa
     const run: HarnessRun = {
       program, cwd: workingDirectory, message, env: baseEnv(options), options, callbacks,
       providerName: agent.provider, provider: options.config!.providers[agent.provider], model: agent.model,
-      systemContext: `${buildSystemContext(options.agentId, folders, ensureFilesDir(workingDirectory))}\n\n${REPLY_CONTEXT}`,
+      systemContext: `${buildSystemContext(options.agentId, folders, ensureFilesDir(workingDirectory), Boolean(options.goals))}\n\n${REPLY_CONTEXT}`,
     };
     handle = begin(run);
   };
@@ -227,7 +250,7 @@ function buildSpawnParams(
 
   const folders = extraFolders(options);
   if (folders.length > 0) args.push("--add-dir", ...folders.map((f) => f.path));
-  args.push("--append-system-prompt", buildSystemContext(options.agentId, folders, options.agentId ? ensureFilesDir(workingDirectory) : null));
+  args.push("--append-system-prompt", buildSystemContext(options.agentId, folders, options.agentId ? ensureFilesDir(workingDirectory) : null, Boolean(options.goals)));
   args.push("-p", message);
 
   return { claudePath, args, env };
@@ -279,6 +302,7 @@ export async function executePrompt(
   message: string,
   options: ExecuteOptions & { onStart?: (handle: StreamingHandle) => void } = {}
 ): Promise<ExecutionResult> {
+  message = withGoals(message, options);
   const harness = agentHarness(options.config, options.agentId);
   if (harness !== "claude") {
     logger.info(`Executing ${harnessTitle(harness)}`, { workingDir: workingDirectory, messageLength: message.length, agentId: options.agentId });
@@ -416,6 +440,7 @@ export function executePromptStreaming(
   callbacks: StreamingCallbacks,
   options: ExecuteOptions = {}
 ): StreamingHandle {
+  message = withGoals(message, options);
   const harness = agentHarness(options.config, options.agentId);
   if (harness !== "claude") {
     logger.info(`Executing ${harnessTitle(harness)} (streaming)`, { workingDir: workingDirectory, messageLength: message.length, agentId: options.agentId });

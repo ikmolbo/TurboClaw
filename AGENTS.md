@@ -8,8 +8,16 @@ One process, the daemon (`src/daemon/index.ts`), does everything. Once a second 
 
 - Messages reach the queue from Telegram (`src/channels/`), jobs (`src/scheduler/`), heartbeats, or `turboclaw send`. An agent handles one at a time.
 - `config.yaml` is the only source of settings. The daemon reads it again every minute, and straight after a change in the dashboard.
-- State is plain files in `~/.turboclaw`. There is no database.
+- State is plain files in `~/.turboclaw`, except for long-term goals, which are in an SQLite database (`src/lib/goals.ts`).
 - The dashboard's server (`src/dashboard/`) runs inside the daemon, and is only loaded when `dashboard.enabled` is on.
+
+## Goals
+
+- An agent is told where its goals stand in front of its message, not in the system prompt: changing that during a conversation means paying for the whole of it again. It happens when a session starts, on the first message of each day, and after someone else changes a goal.
+- The brief is worked out from the records each time. Don't store anything that could be worked out, such as how many were missed.
+- Every change goes in the log, in the same transaction. Change the tables only by adding a new `user_version`, because agents and the daemon may be running different versions for a moment.
+- `turboclaw goal due` exits 0 for work to do, 1 for none and 2 for a mistake, as a job's check should.
+- To see how a real agent gets on over several days, fake the clock with `bun --preload`, and put a `turboclaw` that does the same early in `PATH`.
 
 ## Codex and OpenCode
 

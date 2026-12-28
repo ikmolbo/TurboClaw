@@ -27,6 +27,7 @@ TurboClaw runs multiple Claude Code, Codex and OpenCode agents simultaneously, e
 - **Task scheduler** — Built-in cron system; no system cron needed
 - **Heartbeats** — Agents check in proactively on a configurable interval
 - **Memory system** — Persistent memory with daily logs and consolidation (shared or isolated)
+- **Long-term goals** — Agents plan work over weeks, and pick it up each day where they left off
 - **Skills system** — One shared copy of each skill, linked into the agents that use it
 - **MCP servers** — Choose which extra tools each agent gets
 - **Activity history** — A record of every run: request, steps, reply and tokens used
@@ -340,6 +341,25 @@ Bundled skills, which every new agent gets:
 
 See `skills/README.md` for adding custom skills.
 
+## Long-term goals
+
+For work that goes on for days or weeks, such as following a marketing plan, an agent keeps a goal: its aim, its plan, its tasks and everything done so far. Tell an agent what you want to achieve and ask it to set up a goal. It writes a plan for you to agree to, and is then woken on a schedule to work on it.
+
+An agent forgets everything between sessions, so TurboClaw tells it where its goals stand each time one starts: how far through it is, what's due, what was missed, what it's waiting for, what has been finished and what was decided. This is worked out from the records each time, so it doesn't rely on the agent having kept its notes in order. If a session ends without recording anything, TurboClaw leaves a note for the next one.
+
+```bash
+turboclaw goal                 # everyone's goals
+turboclaw goal show G1         # one goal's plan, tasks and history
+turboclaw goal brief roger     # exactly what an agent is told
+turboclaw goal help            # everything else
+```
+
+The dashboard's Goals page shows the same, and is where you can agree a plan, change it, answer an agent's question, or pause a goal.
+
+Goals are in `~/.turboclaw/goals.db`, an SQLite database that all agents share, so one can give another a task. It's copied daily to `~/.turboclaw/state/goals-backup`, for the last seven days. Don't put it in a folder that syncs between machines, which can damage it.
+
+Goals are for what changes: plans, progress and what's next. What stays true, such as preferences and lessons, belongs in memory. Finished work belongs in files, with a link to it in the goal.
+
 ## MCP Servers
 
 [MCP servers](https://modelcontextprotocol.io) give agents extra tools. List them once, then name the ones each agent should have:
@@ -457,6 +477,8 @@ src/
     skills.ts                # Finding, linking and sharing skills
     harness-sessions.ts      # Which conversation in each belongs to which session
     mcp.ts                   # Gives agents their MCP servers, and tests them
+    goals.ts                 # Long-term goals, and what agents are told about them
+    goal-wake.ts             # The job that wakes an agent to work on a goal
     history.ts               # Record of every run and check
     versions.ts              # Previous versions, for undo
     templates.ts             # Agent workspace scaffolding and memory setup

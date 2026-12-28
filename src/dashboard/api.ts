@@ -13,6 +13,8 @@ import { harnessFor, harnessTitle } from "../agents/harness";
 import { createBot } from "../channels/telegram";
 import { createAgent } from "../cli/commands/agents";
 import { hashText, isInside, lstatOrNull, writeFileAtomic } from "../lib/files";
+import { GoalError, type GoalStatus } from "../lib/goals";
+import { removeWake } from "../lib/goal-wake";
 import type { Check, RunSummary } from "../lib/history";
 import { createLogger } from "../lib/logger";
 import { testMcpServer } from "../lib/mcp";
@@ -64,7 +66,7 @@ const isLoginError = (error = "") =>
 type McpResult = { tools: string[]; error: string | null; at: number };
 
 /** An agent's page is /agents/<id>, so these can't be ids: they're the dashboard's other pages. */
-const PAGE_NAMES = new Set(["activity", "agent", "api", "jobs", "mcp", "memory", "new", "settings", "skills"]);
+const PAGE_NAMES = new Set(["activity", "agent", "api", "goals", "jobs", "mcp", "memory", "new", "settings", "skills"]);
 
 export class Api {
   private versions: Versions;
@@ -120,6 +122,11 @@ export class Api {
       case "PUT mcp/*": return this.saveMcp(id, body);
       case "DELETE mcp/*": return this.deleteMcp(id);
       case "POST mcp/*/test": return this.testMcp(id);
+
+      case "GET goals/*": return this.goal(Number(id));
+      case "PUT goals/*/status": return this.setGoalStatus(Number(id), text(body.status));
+      case "PUT goals/*/plan": return this.goalChange(() => this.options.goals.setPlan("person", Number(id), text(body.plan), text(body.why) || "Changed in the dashboard", text(body.before)));
+      case "POST goal-tasks/*/answer": return this.goalChange(() => this.options.goals.answerTask("person", Number(id), text(body.answer)));
 
       case "POST jobs": return this.saveJob(null, body);
       case "PUT jobs/*": return this.saveJob(id, body);
@@ -258,6 +265,11 @@ export class Api {
       };
     });
 
+    const goals = this.goals(new Map(tasks.map((t) => [taskId(t.filename), t.task])));
+    for (const goal of goals.filter((g) => g.status === "active")) {
+      for (const t of goal.waiting) problems.push({ id: `goal-task:${t.id}:${hashText(t.reason)}`, title: `${nameOf(goal.agent)} is waiting for an answer`, why: `${t.title}: ${t.reason}`.slice(0, 300), page: "goals", about: String(goal.id), past: true });
+    }
+
     const mcp = Object.entries(config.mcp_servers).map(([id, server]): T.Mcp => {
       const result = this.mcpResults[id];
       const usedBy = agents.filter((a) => a.mcp.includes(id)).map((a) => a.id);
@@ -286,7 +298,7 @@ export class Api {
         ...config.skill_directories.map((f) => ({ path: unexpandPath(f), kind: "added" as const, missing: !fs.existsSync(f) })),
         { path: "", kind: "builtIn" as const, missing: false },
       ],
-      mcp, jobs,
+      mcp, jobs, goals,
       sharedMemory: fs.existsSync(sharedMemory) ? { folder: unexpandPath(lstatOrNull(sharedMemory)?.isSymbolicLink() ? real(sharedMemory) : sharedMemory), usedBy: agents.filter((a) => a.memory === "shared").map((a) => a.id) } : null,
       recent: entries.filter((e): e is RunSummary => e.kind === "run").slice(0, 8),
       activity: entries[0]?.id ?? "",
@@ -303,6 +315,53 @@ export class Api {
         env: Object.entries(config.env).map(([name, value]) => ({ name, end: lastFew(value) })),
       },
     };
+  }
+
+  private goals(jobs: Map<string, Task>): T.Goal[] {
+    const { goals } = this.options;
+    try {
+      return goals.goals().map((g) => {
+        const open = goals.tasks(g.id).filter((t) => t.status !== "done" && t.status !== "dropped");
+        const readings = goals.entries(g.id, ["measure"]);
+        const job = jobs.get(`goal-${g.id}`);
+        return {
+          id: g.id, agent: g.agent, title: g.title, outcome: g.outcome, status: g.status, start: g.start, due: g.due, measure: g.measure, target: g.target,
+          now: readings[0]?.value ?? null, first: readings.at(-1)?.value ?? null, done: goals.entries(g.id, ["done"], 10_000).length, open: open.length,
+          waiting: open.filter((t) => t.status === "waiting").map((t) => ({ id: t.id, title: t.title, reason: goals.lastSaid(t)?.text ?? "" })),
+          wake: job?.enabled ? job.schedule : null,
+        };
+      });
+    } catch (error) {
+      logger.error("Could not read the goals", error);
+      return [];
+    }
+  }
+
+  private goal(id: number): T.GoalDetail {
+    return this.goalChange(() => {
+      const { goals } = this.options;
+      const goal = goals.goal(id);
+      return {
+        plan: goal.plan,
+        tasks: goals.tasks(id).map(({ goal_id: _goal, ...t }) => ({ ...t, routine: t.every ? goals.routine({ goal_id: id, ...t }, goal) : null })),
+        log: goals.entries(id).filter((e) => e.text).map((e) => ({ id: e.id, at: e.at, task: e.task_id, by: e.by, kind: e.kind, text: e.text, link: e.link, value: e.value })),
+      };
+    });
+  }
+
+  private setGoalStatus(id: number, status: string) {
+    if (!["active", "paused", "done", "dropped"].includes(status)) throw new UserError("Choose what should happen to it.");
+    this.goalChange(() => this.options.goals.setStatus("person", id, status as GoalStatus));
+    if (status === "done" || status === "dropped") removeWake(this.options.tasksDir, id);
+  }
+
+  /** What a goal refuses is for the person to see. */
+  private goalChange<V>(work: () => V): V {
+    try {
+      return work();
+    } catch (error) {
+      throw error instanceof GoalError ? new UserError(error.message) : error;
+    }
   }
 
   private async activity(query: URLSearchParams): Promise<T.ActivityPage> {

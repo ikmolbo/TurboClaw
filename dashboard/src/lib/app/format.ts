@@ -10,6 +10,17 @@ export function day(at: number): string {
 	for (const [name, offset] of Object.entries(near)) if (key === dayKey(Date.now() + offset * 86_400_000)) return name;
 	return new Intl.DateTimeFormat('en-GB', { timeZone: zone(), weekday: 'short', day: 'numeric', month: 'short' }).format(at).replace(',', '');
 }
+/** A day written as YYYY-MM-DD, as "Mon 22 Dec". */
+export const dayName = (d: string) => new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(`${d}T12:00:00Z`)).replace(',', '');
+/** How far through a goal is, such as "Day 12 of 31". */
+export function progress(g: { start: string; due: string | null }): string {
+	const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
+	const today = dayKey(Date.now());
+	if (today < g.start) return `Starts ${dayName(g.start)}`;
+	if (!g.due) return `Since ${dayName(g.start)}`;
+	return today > g.due ? `Ended ${dayName(g.due)}` : `Day ${days(g.start, today) + 1} of ${days(g.start, g.due) + 1}`;
+}
+export const goalStatus = { draft: 'Not started', active: 'Under way', paused: 'Paused', done: 'Finished', dropped: 'Dropped' };
 export const clock = (at: number) => new Intl.DateTimeFormat('en-GB', { timeZone: zone(), hour: '2-digit', minute: '2-digit' }).format(at);
 export const moment = (at: number) => `${day(at)} ${clock(at)}`;
 

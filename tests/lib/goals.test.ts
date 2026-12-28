@@ -1,0 +1,249 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { Goals, goalOfJob, noteSession, type Goal } from "../../src/lib/goals";
+
+let dir: string;
+let goals: Goals;
+let now: Date;
+/** Noon on a day. */
+const on = (day: string) => { now = new Date(`${day}T12:00:00Z`); };
+const file = () => path.join(dir, "goals.db");
+const make = (input: object = {}): Goal => goals.setStatus("person", goals.add("roger", { agent: "roger", title: "Grow", due: "2027-01-29", ...input }).id, "active");
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "turboclaw-goals-"));
+  on("2027-01-04"); // A Monday
+  goals = new Goals(file(), () => "Europe/London", () => now);
+});
+afterEach(() => {
+  goals.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("nothing is created until there's a goal", () => {
+  expect(goals.goals()).toEqual([]);
+  expect(goals.briefFor("roger", "s1")).toBeNull();
+  goals.backUp();
+  expect(fs.readdirSync(dir)).toEqual([]);
+  make();
+  expect(fs.statSync(file()).mode & 0o777).toBe(0o600);
+});
+
+describe("regular tasks", () => {
+  test("count what was done, missed and is still to come", () => {
+    const { id } = make();
+    const task = goals.addTask("roger", id, { title: "Publish an article", every: "weekday" });
+    expect(goals.routine(task)).toEqual({ isDoneNow: false, isDueNow: true, done: 0, missed: 0, left: 20 });
+    goals.finishTask("roger", task.id, "First article");
+    expect(goals.routine(task)).toEqual({ isDoneNow: true, isDueNow: true, done: 1, missed: 0, left: 19 });
+    expect(() => goals.finishTask("roger", task.id, "Another")).toThrow("already done for today");
+    // Nothing on Tuesday or Wednesday
+    on("2027-01-07");
+    expect(goals.routine(task)).toMatchObject({ isDoneNow: false, done: 1, missed: 2, left: 17 });
+    // Not at weekends
+    on("2027-01-09");
+    expect(goals.routine(task)).toMatchObject({ isDueNow: false, missed: 4 });
+  });
+
+  test("don't count days when the goal was paused", () => {
+    const { id } = make();
+    const task = goals.addTask("roger", id, { title: "Post", every: "day" });
+    goals.setStatus("person", id, "paused");
+    on("2027-01-08");
+    goals.setStatus("person", id, "active");
+    on("2027-01-10");
+    expect(goals.routine(task).missed).toBe(2); // Friday and Saturday
+  });
+
+  test("can be weekly, or on some days", () => {
+    const { id } = make();
+    const weekly = goals.addTask("roger", id, { title: "Report", every: "week" });
+    const some = goals.addTask("roger", id, { title: "Newsletter", every: "Tue, Thu" });
+    on("2027-01-06");
+    goals.finishTask("roger", weekly.id, "Sent");
+    expect(goals.routine(weekly)).toMatchObject({ isDoneNow: true, isDueNow: true, missed: 0, left: 3 });
+    expect(goals.routine(some)).toMatchObject({ isDueNow: false, missed: 1 });
+    on("2027-01-18");
+    expect(goals.routine(weekly)).toMatchObject({ isDoneNow: false, missed: 1, left: 2 });
+    expect(() => goals.addTask("roger", id, { title: "x", every: "month" })).toThrow("--every");
+  });
+
+  test("use the day where the person is", () => {
+    const task = goals.addTask("roger", make({ due: "2027-07-30" }).id, { title: "Post", every: "day" });
+    now = new Date("2027-06-10T23:30:00Z"); // Already the 11th in London
+    goals.finishTask("roger", task.id, "Posted");
+    expect(goals.entries(1, ["done"])[0]!.day).toBe("2027-06-11");
+  });
+});
+
+describe("whether to wake the agent", () => {
+  test("only when it's under way and there's something it can do", () => {
+    const draft = goals.add("roger", { agent: "roger", title: "Grow", due: "2027-01-29" });
+    expect(goals.hasWork(draft.id)).toBe(false);
+    goals.setStatus("person", draft.id, "active");
+    expect(goals.hasWork(draft.id)).toBe(true); // It has no tasks, so it needs planning
+
+    const daily = goals.addTask("roger", draft.id, { title: "Post", every: "day" });
+    goals.addTask("roger", draft.id, { title: "Later", due: "2027-01-10" });
+    goals.addTask("roger", draft.id, { title: "Somebody else's", agent: "sam" });
+    expect(goals.hasWork(draft.id)).toBe(true);
+    goals.finishTask("roger", daily.id, "Posted");
+    expect(goals.hasWork(draft.id)).toBe(false);
+
+    on("2027-01-05");
+    goals.waitTask("roger", daily.id, "Which account?");
+    expect(goals.hasWork(draft.id)).toBe(false);
+    goals.answerTask("person", daily.id, "The main one");
+    expect(goals.hasWork(draft.id)).toBe(true);
+    goals.setStatus("person", draft.id, "paused");
+    expect(goals.hasWork(draft.id)).toBe(false);
+  });
+
+  test("and once it's over, to say how it went", () => {
+    const { id } = make();
+    goals.addTask("roger", id, { title: "Later", due: "2027-03-01" });
+    expect(goals.hasWork(id)).toBe(false);
+    on("2027-01-30");
+    expect(goals.hasWork(id)).toBe(true);
+    expect(goals.brief("roger")).toContain("ENDED Fri 29 Jan");
+  });
+});
+
+describe("the brief", () => {
+  test("says where things stand and what's next", () => {
+    const { id } = make({ outcome: "More readers", plan: "One article a day", measure: "visits", target: 500 });
+    const daily = goals.addTask("roger", id, { title: "Publish an article", every: "weekday" });
+    const parish = goals.addTask("roger", id, { title: "Article: parish registers" });
+    goals.addTask("roger", id, { title: "Article: census" });
+    const interview = goals.addTask("roger", id, { title: "Interview", due: "2027-01-05" });
+    goals.addTask("roger", id, { title: "Check help pages", agent: "sam" });
+    goals.measured("roger", id, 100);
+    goals.startTask("roger", parish.id);
+    goals.finishTask("roger", parish.id, "Published Parish registers", "https://example.com/parish");
+    goals.finishTask("roger", daily.id, "Parish registers");
+    goals.waitTask("roger", interview.id, "Who should I talk to?");
+    goals.note("roger", id, "Genealogy does best", "decision");
+
+    on("2027-01-06");
+    goals.measured("roger", id, 140);
+    const brief = goals.brief("roger")!;
+    for (const part of [
+      "# G1 Grow", "Day 3 of 26, ends Fri 29 Jan", "Aim: More readers", "One article a day", "target 500. Latest 140 on Wed 6 Jan, from 100 on Mon 4 Jan",
+      "NOT DONE yet today. 1 done so far, 1 missed, 18 to go", "Article: census", "Interview — Who should I talk to?", "Check help pages: sam, todo",
+      "Mon 4 Jan: Published Parish registers https://example.com/parish", "Genealogy does best",
+    ]) expect(brief).toContain(part);
+    // Someone with a task in it is told too, but not to plan it
+    expect(goals.brief("sam")).toContain("roger leads this");
+    expect(goals.brief("ann")).toBeNull();
+  });
+
+  test("stays short, however much there is", () => {
+    for (let g = 0; g < 3; g++) {
+      const { id } = make({ plan: "Plan. ".repeat(3000), outcome: "Aim ".repeat(500) });
+      for (let i = 0; i < 100; i++) {
+        const t = goals.addTask("roger", id, { title: `Task ${i} ${"word ".repeat(80)}`, details: "detail ".repeat(200) });
+        if (i % 2) goals.finishTask("roger", t.id, "result ".repeat(100));
+        goals.note("roger", id, "note ".repeat(300));
+      }
+    }
+    expect(goals.brief("roger")!.length).toBeLessThan(25_000);
+    expect(goals.brief("roger")).toContain("and 45 more");
+  });
+
+  test("is given when a session starts, each day, and when someone else changes something", () => {
+    const { id } = make();
+    const task = goals.addTask("roger", id, { title: "Post", every: "day" });
+    expect(goals.briefFor("roger", "s1")).toContain("G1");
+    expect(goals.briefFor("roger", "s1")).toBeNull();
+    goals.waitTask("roger", task.id, "Which account?"); // It knows, as it said so
+    expect(goals.briefFor("roger", "s1")).toBeNull();
+    expect(goals.briefFor("roger", "s2")).toContain("Which account?");
+    goals.answerTask("person", task.id, "The main one");
+    expect(goals.briefFor("roger", "s1")).toContain("answered: The main one");
+    expect(goals.briefFor("roger", "s1")).toBeNull();
+    on("2027-01-05");
+    expect(goals.briefFor("roger", "s1")).toContain("Day 2");
+  });
+
+  test("says not to start on a draft", () => {
+    goals.add("roger", { agent: "roger", title: "Grow" });
+    expect(goals.brief("roger")).toContain("G1 Grow: not agreed yet, so don't start on it");
+  });
+});
+
+describe("changes", () => {
+  test("a task can only be taken by one agent", () => {
+    const task = goals.addTask("roger", make().id, { title: "Shared" });
+    const other = new Goals(file(), () => "UTC", () => now);
+    goals.startTask("roger", task.id);
+    expect(() => other.startTask("sam", task.id)).toThrow("roger started T1");
+    goals.startTask("roger", task.id); // Carrying on is fine
+    other.close();
+  });
+
+  test("several programs can write at once", async () => {
+    const { id } = make();
+    const lib = path.join(import.meta.dir, "../../src/lib/goals.ts");
+    const write = (n: number) => Bun.spawn([process.execPath, "-e", `const { Goals } = await import(${JSON.stringify(lib)}); const g = new Goals(${JSON.stringify(file())}); for (let i = 0; i < 25; i++) g.note("a${n}", ${id}, "note " + i);`], { stderr: "pipe" }).exited;
+    expect(await Promise.all([1, 2, 3, 4].map(write))).toEqual([0, 0, 0, 0]);
+    expect(goals.entries(id, ["note"])).toHaveLength(100);
+  });
+
+  test("a plan is never lost to someone else's edit, and starts when it's agreed", () => {
+    const goal = goals.add("roger", { agent: "roger", title: "Grow", plan: "A" });
+    goals.setPlan("roger", goal.id, "B", "Better");
+    expect(() => goals.setPlan("person", goal.id, "C", "Mine", "A")).toThrow("changed while you were editing");
+    expect(goals.goal(goal.id).plan).toBe("B");
+    on("2027-01-08");
+    expect(goals.setStatus("person", goal.id, "active").start).toBe("2027-01-08");
+  });
+
+  test("refuse what makes no sense", () => {
+    expect(() => goals.add("roger", { agent: "roger", title: "x", due: "31 January" })).toThrow("YYYY-MM-DD");
+    expect(() => goals.add("roger", { agent: "roger", title: "x", due: "2027-02-30" })).toThrow("YYYY-MM-DD");
+    expect(() => goals.add("roger", { agent: "roger", title: "x", due: "2026-01-01" })).toThrow("ends before");
+    expect(() => goals.goal(9)).toThrow("no goal G9");
+    const task = goals.addTask("roger", make().id, { title: "x" });
+    expect(() => goals.finishTask("roger", task.id, " ")).toThrow("Say what was done");
+    goals.finishTask("roger", task.id, "Done");
+    expect(() => goals.finishTask("roger", task.id, "Done")).toThrow("already done");
+  });
+
+  test("everything done can be found again", () => {
+    const { id } = make();
+    goals.finishTask("roger", goals.addTask("roger", id, { title: "Article: Parish registers" }).id, "Published", "https://example.com/p");
+    expect(goals.search("registers PARISH").map((e) => e.kind)).toContain("done");
+    expect(goals.search("50% off")).toEqual([]);
+    expect(goals.search("")).toEqual([]);
+  });
+});
+
+test("a session for a goal always leaves something behind", () => {
+  const { id } = make();
+  const since = now.getTime();
+  noteSession(goals, id, "roger", since + 1, { success: true, output: "I wrote half an article" });
+  expect(goals.entries(id)[0]).toMatchObject({ kind: "auto", by: "turboclaw", text: expect.stringContaining("I wrote half an article") });
+  goals.note("roger", id, "Halfway");
+  noteSession(goals, id, "roger", since, { success: true, output: "x" });
+  expect(goals.entries(id)[0]!.text).toBe("Halfway");
+  noteSession(goals, id, "roger", since, { success: false, error: "Out of tokens" });
+  expect(goals.entries(id)[0]!.text).toContain("failed (Out of tokens)");
+  expect([goalOfJob("goal-12"), goalOfJob("goal-report"), goalOfJob(undefined)]).toEqual([12, null, null]);
+});
+
+test("keeps a few days' copies, which work", () => {
+  make();
+  for (let day = 4; day < 14; day++) {
+    on(`2027-01-${String(day).padStart(2, "0")}`);
+    goals.backUp();
+    goals.backUp();
+  }
+  const backups = path.join(dir, "state", "goals-backup");
+  const copies = fs.readdirSync(backups).sort();
+  expect(copies).toHaveLength(7);
+  const copy = new Goals(path.join(backups, copies.at(-1)!));
+  expect(copy.goals()[0]!.title).toBe("Grow");
+  copy.close();
+});

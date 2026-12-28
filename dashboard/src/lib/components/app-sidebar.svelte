@@ -19,7 +19,7 @@
 	type Link = { title: string; url: string };
 	const agents = $derived(live.state!.agents.map((a): Link => ({ title: a.name, url: resolve('/[id]', { id: a.id }) })));
 	const nav = $derived([
-		{ title: 'Overview', items: [{ title: 'Home', url: resolve('/').replace(/\/$/, '') }, { title: 'Activity', url: resolve('/activity') }, { title: 'Jobs', url: resolve('/jobs') }] },
+		{ title: 'Overview', items: [{ title: 'Home', url: resolve('/').replace(/\/$/, '') }, { title: 'Activity', url: resolve('/activity') }, { title: 'Goals', url: resolve('/goals') }, { title: 'Jobs', url: resolve('/jobs') }] },
 		{ title: 'Agents', items: agents },
 		{ title: 'Set up', items: [{ title: 'Skills', url: resolve('/skills') }, { title: 'MCP servers', url: resolve('/mcp') }, ...(live.state!.sharedMemory ? [{ title: 'Shared memory', url: resolve('/memory') }] : []), { title: 'Settings', url: resolve('/settings') }] }
 	]);
@@ -29,6 +29,7 @@
 			{ title: 'Pages', items: [...nav[0].items, ...nav[2].items] },
 			{ title: 'Agents', items: agents },
 			{ title: 'Skills', items: live.state!.skills.filter((s) => !s.hidden).map((s): Link => ({ title: s.name, url: resolve('/skills/[id]', { id: s.name }) })) },
+			{ title: 'Goals', items: live.state!.goals.map((g): Link => ({ title: g.title, url: resolve('/goals/[id]', { id: String(g.id) }) })) },
 			{ title: 'Jobs', items: live.state!.jobs.map((j): Link => ({ title: j.name, url: resolve('/jobs') })) }
 		].map((g) => ({ ...g, items: g.items.filter((i) => has(i.title)) })).filter((g) => g.items.length);
 	});
@@ -36,7 +37,7 @@
 	const path = $derived(page.url.pathname.replace(/\/$/, ''));
 	const active = (url: string) => {
 		const u = url.replace(/\/$/, '');
-		return path === u || (u === resolve('/skills') && path.startsWith(u + '/'));
+		return path === u || ((u === resolve('/skills') || u === resolve('/goals')) && path.startsWith(u + '/'));
 	};
 	function done() {
 		search = '';

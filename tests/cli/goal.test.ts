@@ -1,0 +1,68 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import * as yaml from "yaml";
+
+const CLI = path.join(import.meta.dir, "../../src/cli/index.ts");
+let home: string;
+
+/** In a process and home folder of its own. */
+async function turboclaw(line: string[], as?: string) {
+  const { TURBOCLAW_AGENT_ID: _id, ...env } = process.env;
+  const proc = Bun.spawn([process.execPath, CLI, ...line], { env: { ...env, HOME: home, ...(as && { TURBOCLAW_AGENT_ID: as }) }, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  return { out, err, code };
+}
+
+beforeEach(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "turboclaw-goal-cli-"));
+  fs.mkdirSync(path.join(home, ".turboclaw"));
+  fs.writeFileSync(path.join(home, ".turboclaw", "config.yaml"), yaml.stringify({
+    workspace: { path: home }, allowed_users: [42], providers: { anthropic: {} },
+    agents: Object.fromEntries(["roger", "sam"].map((id) => [id, { name: id, provider: "anthropic", model: "sonnet", working_directory: path.join(home, id), ...(id === "roger" && { telegram: { bot_token: "1:x" } }) }])),
+  }));
+});
+afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+test("an agent sets up a goal, works on it and finishes it", async () => {
+  fs.writeFileSync(path.join(home, "plan.md"), "One article a day");
+  const added = await turboclaw(["goal", "add", "Grow", "traffic", "--due", "2099-01-31", "--plan-file", path.join(home, "plan.md")], "roger");
+  expect(added.out).toContain("Added G1 as a draft");
+  await turboclaw(["task", "add", "G1", "Write an article", "--every", "day"], "roger");
+
+  // What the job's check runs: 1 means there's nothing to do yet
+  expect((await turboclaw(["goal", "due", "G1"])).code).toBe(1);
+  await turboclaw(["goal", "start", "G1"], "roger");
+  expect((await turboclaw(["goal", "due", "G1"])).code).toBe(0);
+  expect((await turboclaw(["goal", "due", "G9"])).code).toBe(2);
+
+  expect((await turboclaw(["goal", "wake", "G1", "0 9 * * 1-5"], "roger")).out).toContain("roger will work on G1");
+  const job = path.join(home, ".turboclaw", "tasks", "goal-1.yaml");
+  expect(yaml.parse(fs.readFileSync(job, "utf-8"))).toMatchObject({ schedule: "0 9 * * 1-5", action: { agent: "roger", condition: "turboclaw goal due G1", replyTo: "42", session: "isolated" }, enabled: true });
+  expect((await turboclaw(["goal", "wake", "G1", "every morning"], "roger")).err).toContain("isn't a schedule");
+
+  await turboclaw(["task", "done", "T1", "Published", "it", "--link", "https://example.com/a"], "roger");
+  expect((await turboclaw(["goal", "due", "G1"])).code).toBe(1);
+  expect((await turboclaw(["goal", "results", "G1"])).out).toContain("roger [done T1] Published it https://example.com/a");
+  expect((await turboclaw(["task", "show", "T1"], "roger")).out).toContain("Write an article (every day, 1 done)");
+  expect((await turboclaw(["goal", "brief"], "roger")).out).toContain("One article a day");
+  expect((await turboclaw(["goal"], "sam")).out).toContain("G1 [active] Grow traffic — roger");
+
+  await turboclaw(["goal", "done", "G1", "It worked"], "roger");
+  expect(fs.existsSync(job)).toBe(false);
+  expect((await turboclaw(["goal", "show", "G1"])).out).toContain("[decision] It worked");
+}, 30_000);
+
+test("mistakes say what to do, and change nothing", async () => {
+  for (const [line, said] of [
+    [["goal", "add", "x"], "--agent"], [["goal", "add", "x", "--agent", "nobody"], "no agent called nobody"], [["goal", "add", "x", "--agent", "sam", "--target", "lots"], "isn't a number"],
+    [["task", "done", "3"], "no task T3"], [["task", "done"], "such as T1"], [["goal", "show", "T1"], "such as G1"], [["goal", "fly"], "goal help"], [["goal", "add", "x", "--colour", "red"], "--colour"],
+  ] as [string[], string][]) {
+    const { err, code } = await turboclaw(line);
+    expect(err).toContain(said);
+    expect(code).toBe(2);
+  }
+  expect(fs.existsSync(path.join(home, ".turboclaw", "goals.db"))).toBe(true);
+  expect((await turboclaw(["goal"])).out).toContain("No goals yet");
+}, 30_000);

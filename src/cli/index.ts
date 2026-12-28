@@ -11,6 +11,8 @@ export type CLICommand =
   | "reset-context"
   | "interrupt"
   | "memory"
+  | "goal"
+  | "task"
   | "reset-crashes"
   | "setup"
   | "help"
@@ -44,7 +46,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   // Handle commands
-  const validCommands: CLICommand[] = ["start", "stop", "restart", "status", "agents", "schedule", "send", "memory", "reset-context", "interrupt", "reset-crashes", "setup"];
+  const validCommands: CLICommand[] = ["start", "stop", "restart", "status", "agents", "schedule", "send", "memory", "goal", "task", "reset-context", "interrupt", "reset-crashes", "setup"];
 
   if (validCommands.includes(firstArg as CLICommand)) {
     return {
@@ -80,6 +82,8 @@ Commands:
   agents [cmd]       Manage agents (list, add, show, remove, install-skill)
   schedule [cmd]     Manage scheduled tasks (list, add, remove, enable, disable)
   memory [cmd]       Memory log and search (log, search)
+  goal [cmd]         Long-term goals: plans, progress and results (see: goal help)
+  task [cmd]         Tasks within a goal
   send               Send a message to a user
   reset-context <id> Reset context for an agent
   interrupt <id>     Interrupt a running agent execution
@@ -240,6 +244,13 @@ async function executeCommand(parsed: ParsedArgs) {
       const configPath = path.join(os.homedir(), ".turboclaw", "config.yaml");
       const config = await loadConfig(configPath);
       await memoryCommand(parsed.args, config);
+      break;
+    }
+
+    case "goal":
+    case "task": {
+      const { goalsCommand } = await import("./commands/goal");
+      process.exitCode = await goalsCommand(parsed.command, parsed.args);
       break;
     }
 
