@@ -478,6 +478,7 @@ export async function agentsCommand(args: string[], config: Config, configPath: 
       agents.forEach((agent) => {
         console.log(`  ${agent.id}`);
         console.log(`    Name: ${agent.name}`);
+        if (config.agents[agent.id]?.about) console.log(`    For: ${config.agents[agent.id]!.about}`);
         console.log(`    Model: ${agent.model}`);
         console.log(`    Heartbeat: ${!agent.heartbeat || agent.heartbeat.interval === false ? "Disabled" : `${agent.heartbeat.interval}s`}`);
         console.log(`    Memory: ${agent.memory_mode}`);

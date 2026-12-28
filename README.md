@@ -355,7 +355,9 @@ turboclaw goal help            # everything else
 
 The dashboard's Goals page shows the same, and is where you can agree a plan, change it, answer an agent's question, or pause a goal.
 
-Goals are in `~/.turboclaw/goals.db`, an SQLite database that all agents share, so one can give another a task. It's copied daily to `~/.turboclaw/state/goals-backup`, for the last seven days. Don't put it in a folder that syncs between machines, which can damage it.
+One agent can lead a goal and give tasks to others, for example a chief of staff who sets the goal up with you and shares out the work. Each is woken when it has something to do, or as soon as the task it was waiting for is done. Only the lead sends you updates.
+
+Goals are in `~/.turboclaw/goals.db`, an SQLite database that all agents share. It's copied daily to `~/.turboclaw/state/goals-backup`, for the last seven days. Don't put it in a folder that syncs between machines, which can damage it.
 
 Goals are for what changes: plans, progress and what's next. What stays true, such as preferences and lessons, belongs in memory. Finished work belongs in files, with a link to it in the goal.
 

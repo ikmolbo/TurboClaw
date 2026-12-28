@@ -63,6 +63,8 @@
 			if (t.routine.missed) parts.push(`${t.routine.missed} missed`);
 			if (t.routine.isDueNow) parts.push(`${t.routine.isDoneNow ? 'done' : 'not done yet'} ${t.every === 'week' ? 'this week' : 'today'}`);
 		} else if (t.due) parts.push(`Due ${dayName(t.due)}`);
+		const first = detail!.tasks.find((o) => o.id === t.after_id && o.status !== 'done' && o.status !== 'dropped');
+		if (first) parts.push(`After “${first.title}”`);
 		return parts.join(' · ');
 	};
 	const open = $derived(detail?.tasks.filter((t) => t.status !== 'done' && t.status !== 'dropped') ?? []);

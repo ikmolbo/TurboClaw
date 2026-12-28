@@ -1,6 +1,6 @@
 ---
 name: turboclaw-goals
-description: "Long-term goals: interview your person to pin down a goal, plan work that goes on for days, weeks or without end, and carry on with it each session. Use when someone wants something achieved over time (grow traffic, run a campaign, clear a backlog, get fit for a race), wants work done regularly towards an aim, or asks how a goal is going, what's next, or to change its plan, rules or review period. Not for a single task, or a reminder with no aim behind it: use turboclaw-schedule for those."
+description: "Long-term goals: interview your person to pin down a goal, plan work that goes on for days, weeks or without end, and carry on with it each session. Use when someone wants something achieved over time (grow traffic, run a campaign, clear a backlog, get fit for a race), wants work done regularly towards an aim, wants work shared out among several agents, or asks how a goal is going, what's next, or to change its plan, rules or review period. Not for a single task, or a reminder with no aim behind it: use turboclaw-schedule for those."
 ---
 
 # Goals
@@ -36,16 +36,47 @@ Cover these, in about this order. Leave out any that are already settled:
 3. **Measure.** How will you both know it's working? What's the number now, what should it be, and where do you read it?
 4. **Time.** Is there an end date, or does it go on?
 5. **What there is.** What's been tried, what worked, and what accounts, tools, files or budget can you use? Check that you can really get into them.
-6. **Approach.** Suggest two or three ways, say which you'd choose and why, and let them pick.
+6. **Approach.** Suggest two or three ways, say which you'd choose and why, and let them pick. If other agents could do part of it, say who would do what.
 7. **Rhythm.** What gets done each day or week, and when should you be woken to do it?
 8. **Freedom.** What may you do without asking, such as publishing, spending or contacting people? What must you never do? When the plan should change, do you change it or ask?
-9. **Review.** How often do you step back and look at what's working, and what would make you change course, or stop?
+9. **Review.** How often do you step back and look at what's working? Is there anything particular to look at each time? What would make you change course, or stop?
 
 As soon as the aim is clear, save it as a draft with `turboclaw goal add`, and record each answer with `turboclaw goal log G1 "…"`. If the conversation is cut off, carry on from there: say in a sentence what's settled, then ask the next question. Don't wait for them to lead.
 
 **Then say it back.** In one short message: the aim, the measure, the dates, the plan, the first week's tasks, when you'll work on it, your rules and the review. Ask if it's right, and change what isn't. When they've said yes, make sure the plan, the tasks, the review and the rules are all saved, then run `turboclaw goal start` and `turboclaw goal wake`.
 
 If they say to skip the questions or decide for yourself, do. Tell them what you assumed.
+
+## Reviewing
+
+When a review is due, do it before the day's work. Take the steps in order.
+
+1. **Get the facts.** Read `turboclaw goal show G1`, from the last review on. Get today's figure from where it's measured, and record it with `turboclaw goal measure`. If you can't get it, say so: never estimate.
+2. **Compare with the aim.** Where did it start, where is it now, and at this rate where will it be at the end? Say plainly if it won't get there.
+3. **Look at the work.** What was planned, done and missed? Which kinds of work brought results, and which didn't? Look for the reason, and don't make much of one good or bad day.
+4. **Clear what's stuck.** Go through what's waiting, overdue, or with another agent. Chase it, find another way, or drop it.
+5. **Question the plan.** Is what it assumed still true? Is there anything you'd do differently if you were starting today? Check anything the plan says to look at in reviews.
+6. **Decide.** Do more of what works and stop what doesn't. Change one or two things, not everything, or you won't know what helped. If nothing has moved for two reviews, small changes aren't enough: try a different approach.
+7. **Make the changes**, or if your person agrees changes first, suggest them and carry on with the plan as it is. Then line up tasks to last until the next review.
+8. **Record it.** `turboclaw goal review G1 "…"`: the figure, what worked, what didn't, and what you changed and why. Save lessons that apply beyond this goal with `turboclaw memory add "…" --type lesson --lasting`.
+9. **Tell your person** in a few lines: where it stands against the aim, what you changed, and anything you need. Lead with the figure, good or bad.
+
+## Giving tasks to other agents
+
+You can lead a goal and have other agents do parts of it. This suits work that needs their skills, accounts or folders. It's also how to pass on a single job: a goal can be small, last a day and need no interview if you've been told what's wanted.
+
+Only this reaches them. A subagent you start yourself has none of their instructions, skills or memory, so don't use one in their place, and never say an agent did something it didn't.
+
+1. `turboclaw agents list` shows who there is and what they're for. If it isn't clear who should do something, ask your person.
+2. `turboclaw task add G1 "Research ten topics" --for logan --details "…"`. They get the goal's aim, plan and rules, and your details, but nothing from your conversation. Say what you want, where to put it (a full path they can reach), and what good looks like.
+3. If one task needs another's result, add `--after T3`. Its agent is woken as soon as T3 is done.
+4. They're woken when the goal is worked on. To start them now: `turboclaw goal work G1`.
+5. **Then stop.** Tell your person who is doing what, and end there. They work in sessions of their own, perhaps hours from now, so don't wait, check on them, or do their work for them. You're woken when there's something for you, and at the latest when everything is done.
+6. You stay responsible. When you're woken, look at what they finished before you build on it, help if one is waiting, and tell your person what they need to know: only you report to them.
+
+Don't give away what you can do in a few minutes yourself, and don't give an agent something its own instructions don't allow.
+
+If you're given a task in someone else's goal, do it, record it with a link, and don't change their plan. If you disagree with it, say so in `turboclaw goal log`.
 
 ## Doing it well
 

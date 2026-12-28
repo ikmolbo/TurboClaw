@@ -37,9 +37,9 @@ test("an agent sets up a goal, works on it and finishes it", async () => {
   expect((await turboclaw(["goal", "due", "G1"])).code).toBe(0);
   expect((await turboclaw(["goal", "due", "G9"])).code).toBe(2);
 
-  expect((await turboclaw(["goal", "wake", "G1", "0 9 * * 1-5"], "roger")).out).toContain("roger will work on G1");
+  expect((await turboclaw(["goal", "wake", "G1", "0 9 * * 1-5"], "roger")).out).toContain("G1 will be worked on at those times");
   const job = path.join(home, ".turboclaw", "tasks", "goal-1.yaml");
-  expect(yaml.parse(fs.readFileSync(job, "utf-8"))).toMatchObject({ schedule: "0 9 * * 1-5", action: { agent: "roger", condition: "turboclaw goal due G1", replyTo: "42", session: "isolated" }, enabled: true });
+  expect(yaml.parse(fs.readFileSync(job, "utf-8"))).toMatchObject({ schedule: "0 9 * * 1-5", action: { type: "command", command: "turboclaw goal work G1", condition: "turboclaw goal due G1" }, enabled: true });
   expect((await turboclaw(["goal", "wake", "G1", "every morning"], "roger")).err).toContain("isn't a schedule");
 
   await turboclaw(["task", "done", "T1", "Published", "it", "--link", "https://example.com/a"], "roger");
@@ -58,6 +58,22 @@ test("an agent sets up a goal, works on it and finishes it", async () => {
   await turboclaw(["goal", "done", "G1", "It worked"], "roger");
   expect(fs.existsSync(job)).toBe(false);
   expect((await turboclaw(["goal", "show", "G1"])).out).toContain("[decision] It worked");
+}, 30_000);
+
+test("a lead shares work out, and each agent is woken when it can start", async () => {
+  const incoming = path.join(home, ".turboclaw", "queue", "incoming");
+  const queued = () => fs.readdirSync(incoming).map((f) => JSON.parse(fs.readFileSync(path.join(incoming, f), "utf-8")));
+  await turboclaw(["goal", "add", "Grow"], "roger");
+  await turboclaw(["task", "add", "G1", "Research", "--for", "sam"], "roger");
+  await turboclaw(["task", "add", "G1", "Write", "--after", "T1"], "roger");
+  expect((await turboclaw(["goal", "work", "G1"], "roger")).err).toContain("isn't under way");
+  await turboclaw(["goal", "start", "G1"], "roger");
+  expect((await turboclaw(["goal", "work", "G1"])).out).toBe("Woke sam.\n");
+  expect((await turboclaw(["goal", "work", "G1"])).out).toContain("Nobody"); // It's in the queue already
+  expect(queued()).toEqual([expect.objectContaining({ agentId: "sam", channel: "internal", jobId: "goal-1", sessionMode: "isolated", message: expect.stringContaining("which roger leads") })]);
+
+  expect((await turboclaw(["task", "done", "T1", "Ten topics"], "sam")).out).toContain("Woke roger, who can go on now");
+  expect(queued().find((m) => m.agentId === "roger")).toMatchObject({ channel: "telegram", senderId: "42", message: expect.stringContaining("Work on your goal G1") });
 }, 30_000);
 
 test("mistakes say what to do, and change nothing", async () => {

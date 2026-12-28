@@ -353,6 +353,23 @@ describe("executor — executePrompt()", () => {
     expect(await sent("hello", { goals: { briefFor: () => { throw new Error("broken"); } } })).toBe("hello");
   });
 
+  test("tells an agent who else there is", async () => {
+    const config = makeConfig("opus") as any;
+    const context = async () => {
+      spawnMock.mockImplementationOnce((_cmd, args, options) => {
+        lastSpawnArgs = args;
+        const proc = makeFakeProc();
+        setImmediate(() => proc._triggerExit());
+        return proc;
+      });
+      await executePrompt(WORK_DIR, "hi", { agentId: "test-agent", config, goals: { briefFor: () => null } as any });
+      return lastSpawnArgs[lastSpawnArgs.indexOf("--append-system-prompt") + 1];
+    };
+    expect(await context()).not.toContain("Other agents");
+    config.agents.writer = { ...config.agents["test-agent"], name: "Roger", about: "Writes\narticles" };
+    expect(await context()).toContain("- writer (Roger): Writes articles\n");
+  });
+
   test("tells an agent about its files folder", async () => {
     const fs = await import("fs");
     const dir = fs.mkdtempSync("/tmp/executor-files-");

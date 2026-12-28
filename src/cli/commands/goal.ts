@@ -5,7 +5,7 @@ import { parseArgs } from "util";
 import { plainText } from "../plain-text";
 import { loadConfig, type Config } from "../../config/index";
 import { GoalError, Goals, every, goalsFile, shortDay, type Goal, type GoalStatus, type GoalTask, type LogEntry } from "../../lib/goals";
-import { readWake, removeWake, setWake } from "../../lib/goal-wake";
+import { readWake, removeWake, setWake, wakeAgents } from "../../lib/goal-wake";
 
 const HELP = `Goals: work that goes on for days or weeks
 
@@ -46,10 +46,12 @@ Goals
   goal review G1 "…"                     what a review found, and what you changed
   goal measure G1 142 ["…"]              record how it's going
   goal wake G1 "0 9 * * 1-5"             when to work on it (or: off)
+  goal work G1                           wake everyone who has work to do for it now
   goal start | pause | done | drop G1 ["why, or how it went"]
 
 Tasks
-  task add G1 <title> [--due 2027-01-15 | --every day|weekday|week|mon,thu] [--details] [--for agent]
+  task add G1 <title> [--due 2027-01-15 | --every day|weekday|week|mon,thu] [--details]
+           [--for agent] [--after T1]     for another agent, or not until T1 is done
   task show T1                           its details and history
   task start T1
   task done T1 "what you did" [--link address or path]
@@ -61,7 +63,7 @@ Tasks
 Dates are YYYY-MM-DD. For a file, - means standard input.`;
 
 const OPTIONS = Object.fromEntries(
-  ["agent", "outcome", "start", "due", "measure", "target", "plan-file", "title", "why", "file", "review", "ask", "rules", "every", "details", "for", "link"].map((name) => [name, { type: "string" as const }])
+  ["agent", "outcome", "start", "due", "measure", "target", "plan-file", "title", "why", "file", "after", "review", "ask", "rules", "every", "details", "for", "link"].map((name) => [name, { type: "string" as const }])
 );
 
 function idOf(text: string | undefined, letter: "G" | "T"): number {
@@ -92,12 +94,12 @@ function yesOrNo(text: string | undefined): boolean | undefined {
 
 function taskLine(goals: Goals, goal: Goal, t: GoalTask): string {
   const p = t.every ? goals.routine(t, goal) : null;
-  const how = p ? `every ${t.every}, ${p.done} done${p.missed ? `, ${p.missed} missed` : ""}` : t.due ? `due ${t.due}` : "";
+  const how = p ? `every ${t.every}, ${p.done} done${p.missed ? `, ${p.missed} missed` : ""}` : t.due ? `due ${t.due}` : t.after_id ? `after T${t.after_id}` : "";
   return `  T${t.id} [${t.status}] ${t.title}${how ? ` (${how})` : ""}${t.agent === goal.agent ? "" : ` @${t.agent}`}${t.details ? `\n      ${t.details.replace(/\n/g, "\n      ")}` : ""}`;
 }
 const logLine = (e: LogEntry) => `  ${e.day} ${e.by} [${e.kind}${e.task_id ? ` T${e.task_id}` : ""}] ${e.value === null ? "" : `${e.value} `}${e.text}${e.link ? ` ${e.link}` : ""}`;
 
-async function goalCommand(goals: Goals, by: string, args: string[], flags: Record<string, string | boolean | undefined>, config: Config, tasksDir: string): Promise<number> {
+async function goalCommand(goals: Goals, by: string, args: string[], flags: Record<string, string | boolean | undefined>, config: Config, tasksDir: string, queueDir: string): Promise<number> {
   const [command, first, ...rest] = args;
   const flag = (name: string) => flags[name] as string | undefined;
   const text = rest.join(" ");
@@ -199,11 +201,20 @@ async function goalCommand(goals: Goals, by: string, args: string[], flags: Reco
       }
       const next = await setWake(tasksDir, goal, text, config);
       const at = new Intl.DateTimeFormat("en-GB", { timeZone: config.timezone, dateStyle: "medium", timeStyle: "short" }).format(next);
-      console.log(`${goal.agent} will work on G${goal.id} at those times, if there's something to do. Next: ${at} (${config.timezone}).${goal.status === "active" ? "" : ` It won't happen until the goal is started: turboclaw goal start G${goal.id}`}`);
+      console.log(`G${goal.id} will be worked on at those times, by whoever has something to do. Next: ${at} (${config.timezone}).${goal.status === "active" ? "" : ` It won't happen until the goal is started: turboclaw goal start G${goal.id}`}`);
       return 0;
     }
-    // Used by the job that wakes the agent: 0 to go ahead, 1 for nothing to do
-    case "due": return goals.hasWork(idOf(first, "G")) ? 0 : 1;
+    // Used by the job that wakes them: 0 to go ahead, 1 for nothing to do
+    case "due": return goals.workers(idOf(first, "G")).length ? 0 : 1;
+    case "work": {
+      const id = idOf(first, "G");
+      const goal = goals.goal(id);
+      if (goal.status !== "active") throw new GoalError(`G${id} isn't under way. To start it: turboclaw goal start G${id}`);
+      // Whoever is asking is awake already
+      const woken = await wakeAgents(goals, id, goals.workers(id).filter((a) => a !== by), config, queueDir);
+      console.log(woken.length ? `Woke ${woken.join(", ")}.${by === "person" ? "" : " They work by themselves, so don't wait: finish here, and you'll be woken when there's something for you."}` : "Nobody else has anything to do for it now.");
+      return 0;
+    }
     case "brief": {
       const agent = first ?? (by === "person" ? "" : by);
       console.log(goals.brief(agent) ?? `${agent || "That agent"} has no goals under way.`);
@@ -220,7 +231,7 @@ async function goalCommand(goals: Goals, by: string, args: string[], flags: Reco
   }
 }
 
-function taskCommand(goals: Goals, by: string, args: string[], flags: Record<string, string | boolean | undefined>, config: Config): number {
+async function taskCommand(goals: Goals, by: string, args: string[], flags: Record<string, string | boolean | undefined>, config: Config, queueDir: string): Promise<number> {
   const [command, first, ...rest] = args;
   const flag = (name: string) => flags[name] as string | undefined;
   const text = rest.join(" ");
@@ -229,7 +240,13 @@ function taskCommand(goals: Goals, by: string, args: string[], flags: Record<str
   const say = (t: GoalTask, what: string) => console.log(`T${t.id} ${what}: ${t.title}`);
 
   switch (command) {
-    case "add": say(goals.addTask(by, idOf(first, "G"), { title: text, agent, details: flag("details"), due: flag("due"), every: flag("every") }), "added"); return 0;
+    case "add": {
+      const after = flag("after");
+      const task = goals.addTask(by, idOf(first, "G"), { title: text, agent, details: flag("details"), due: flag("due"), every: flag("every"), after: after ? idOf(after, "T") : undefined });
+      say(task, "added");
+      if (agent && agent !== by) console.log(`${agent} will be woken for it when the goal is next worked on. For now: turboclaw goal work G${task.goal_id}`);
+      return 0;
+    }
     case "show": {
       const task = goals.task(idOf(first, "T"));
       console.log(`G${task.goal_id}\n${taskLine(goals, goals.goal(task.goal_id), task)}`);
@@ -237,7 +254,13 @@ function taskCommand(goals: Goals, by: string, args: string[], flags: Record<str
       return 0;
     }
     case "start": say(goals.startTask(by, idOf(first, "T")), "started"); return 0;
-    case "done": say(goals.finishTask(by, idOf(first, "T"), text, flag("link")), "done"); return 0;
+    case "done": {
+      const task = goals.finishTask(by, idOf(first, "T"), text, flag("link"));
+      say(task, "done");
+      const freed = await wakeAgents(goals, task.goal_id, goals.freedBy(task.id).filter((a) => a !== by), config, queueDir);
+      if (freed.length) console.log(`Woke ${freed.join(", ")}, who can go on now.`);
+      return 0;
+    }
     case "wait": goals.waitTask(by, idOf(first, "T"), text); console.log("Recorded. Tell your person what you need."); return 0;
     case "answer": goals.answerTask(by, idOf(first, "T"), text); console.log("Recorded, and ready to carry on."); return 0;
     case "edit": say(goals.editTask(idOf(first, "T"), { title: flag("title"), details: flag("details"), due: flag("due"), agent }), "changed"); return 0;
@@ -261,7 +284,7 @@ export async function goalsCommand(kind: "goal" | "task", argv: string[], baseDi
     goals = new Goals(goalsFile(baseDir), () => config.timezone);
     const by = process.env.TURBOCLAW_AGENT_ID || "person";
     const flags = values as Record<string, string | boolean | undefined>;
-    return kind === "goal" ? await goalCommand(goals, by, positionals, flags, config, path.join(baseDir, "tasks")) : taskCommand(goals, by, positionals, flags, config);
+    return kind === "goal" ? await goalCommand(goals, by, positionals, flags, config, path.join(baseDir, "tasks"), path.join(baseDir, "queue")) : await taskCommand(goals, by, positionals, flags, config, path.join(baseDir, "queue"));
   } catch (error) {
     console.error((error as Error).message);
     // 1 would tell the scheduler there's nothing to do, when something is wrong

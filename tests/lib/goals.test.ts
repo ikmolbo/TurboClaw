@@ -166,6 +166,7 @@ describe("reviews", () => {
     db.run("ALTER TABLE goals DROP COLUMN review_every");
     db.run("ALTER TABLE goals DROP COLUMN ask_first");
     db.run("ALTER TABLE goals DROP COLUMN rules");
+    db.run("ALTER TABLE tasks DROP COLUMN after_id");
     db.run("PRAGMA user_version = 1");
     db.close();
     expect(goals.goal(1)).toMatchObject({ title: "Grow", review_every: 7, ask_first: 0, rules: "" });
@@ -245,14 +246,54 @@ describe("the brief", () => {
   });
 });
 
+describe("several agents", () => {
+  test("each has work only when it can start, and the lead when there's nothing left", () => {
+    const { id } = make({ agent: "chief" });
+    const research = goals.addTask("chief", id, { title: "Research", agent: "logan" });
+    const write = goals.addTask("chief", id, { title: "Write", agent: "roger", after: research.id });
+    expect(goals.workers(id)).toEqual(["logan"]);
+    expect(goals.brief("roger")).toContain("Not until something else is done:\n- T2 Write, after T1 (logan)");
+    expect(goals.brief("chief")).toContain("T1 Research: logan, todo");
+    expect(goals.brief("chief")).not.toContain("NOTHING IS LINED UP");
+
+    goals.waitTask("logan", research.id, "Which topics?");
+    expect(goals.brief("chief")).toContain("logan, waiting — Which topics?");
+    expect(goals.workers(id)).toEqual([]);
+    goals.answerTask("chief", research.id, "Clocks");
+    goals.finishTask("logan", research.id, "Ten topics", "/tmp/topics.md");
+    expect(goals.freedBy(research.id)).toEqual(["roger"]);
+    expect(goals.workers(id)).toEqual(["roger"]);
+    goals.finishTask("roger", write.id, "Written");
+    expect(goals.freedBy(write.id)).toEqual(["chief"]);
+    expect(goals.workers(id)).toEqual(["chief"]);
+    goals.setStatus("person", id, "paused");
+    expect(goals.workers(id)).toEqual([]);
+  });
+
+  test("a task can only wait for one that ends, in the same goal", () => {
+    const { id } = make();
+    const daily = goals.addTask("roger", id, { title: "Post", every: "day" });
+    expect(() => goals.addTask("roger", id, { title: "x", after: daily.id })).toThrow("never over");
+    expect(() => goals.addTask("roger", id, { title: "x", after: 99 })).toThrow("no task T99");
+    expect(() => goals.addTask("roger", make().id, { title: "x", after: daily.id })).toThrow("another goal");
+    // One that was dropped holds nothing up
+    const first = goals.addTask("roger", id, { title: "First" });
+    goals.addTask("roger", id, { title: "Second", agent: "sam", after: first.id });
+    goals.dropTask("roger", first.id, "");
+    expect(goals.workers(id)).toContain("sam");
+  });
+});
+
 describe("changes", () => {
-  test("a task can only be taken by one agent", () => {
-    const task = goals.addTask("roger", make().id, { title: "Shared" });
-    const other = new Goals(file(), () => "UTC", () => now);
-    goals.startTask("roger", task.id);
-    expect(() => other.startTask("sam", task.id)).toThrow("roger started T1");
-    goals.startTask("roger", task.id); // Carrying on is fine
-    other.close();
+  test("a task is only for the agent it's given to, until another takes it over", () => {
+    const task = goals.addTask("roger", make().id, { title: "Shared", agent: "sam" });
+    expect(() => goals.startTask("roger", task.id)).toThrow("T1 is sam's");
+    expect(() => goals.finishTask("roger", task.id, "Done")).toThrow("--for roger");
+    goals.startTask("sam", task.id);
+    goals.editTask(task.id, { agent: "roger" });
+    expect(() => goals.startTask("roger", task.id)).toThrow("sam started T1"); // It may be half done
+    goals.finishTask("roger", task.id, "Done");
+    expect(goals.task(task.id).status).toBe("done");
   });
 
   test("several programs can write at once", async () => {

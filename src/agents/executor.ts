@@ -75,7 +75,7 @@ export function findClaudePath(): string {
 /**
  * Build a system context string with date, timezone, and OS info
  */
-function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], filesDir?: string | null, hasGoals = false): string {
+function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], filesDir?: string | null, hasGoals = false, colleagues: string[] = []): string {
   // "Wednesday 18th February 2026"
   const dateStr = format(new Date(), "EEEE do MMMM yyyy");
 
@@ -100,12 +100,22 @@ function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], files
   }
   if (hasGoals) {
     context += "\n\nFor work that will go on for days or weeks, keep a goal, so that each session carries on where the last one stopped. Before you set one up, use the turboclaw-goals skill, which starts by interviewing your person, one question at a time";
+    if (colleagues.length) {
+      context += `\n\nOther agents work here too, each with its own instructions, skills and memory:\n${colleagues.map((c) => `- ${c}`).join("\n")}\nIf your person asks for something from one of them, or a job is better done by one, give it to them as a task in a goal, even if it's small: the turboclaw-goals skill says how, under “Giving tasks to other agents”. A helper you start yourself isn't one of them, so never pass its work off as theirs.`;
+    }
   }
   if (folders.length > 0) {
     context += "\n\nBesides your working directory, you can use these folders. If one has an AGENTS.md or CLAUDE.md, read it before working there.";
     for (const f of folders) context += `\n- ${f.path}${f.about ? `: ${f.about}` : ""}`;
   }
   return context;
+}
+
+/** The other agents, with what each is for. */
+function colleagues(options: ExecuteOptions): string[] {
+  return Object.entries(options.config?.agents ?? {})
+    .filter(([id]) => id !== options.agentId)
+    .map(([id, a]) => `${id}${a.name.toLowerCase() === id ? "" : ` (${a.name})`}${a.about ? `: ${a.about.replace(/\s+/g, " ").slice(0, 200)}` : ""}`);
 }
 
 type ExtraFolder = { path: string; about?: string };
@@ -188,7 +198,7 @@ function executeElsewhere(harness: OtherHarness, workingDirectory: string, messa
     const run: HarnessRun = {
       program, cwd: workingDirectory, message, env: baseEnv(options), options, callbacks,
       providerName: agent.provider, provider: options.config!.providers[agent.provider], model: agent.model,
-      systemContext: `${buildSystemContext(options.agentId, folders, ensureFilesDir(workingDirectory), Boolean(options.goals))}\n\n${REPLY_CONTEXT}`,
+      systemContext: `${buildSystemContext(options.agentId, folders, ensureFilesDir(workingDirectory), Boolean(options.goals), colleagues(options))}\n\n${REPLY_CONTEXT}`,
     };
     handle = begin(run);
   };
@@ -259,7 +269,7 @@ function buildSpawnParams(
 
   const folders = extraFolders(options);
   if (folders.length > 0) args.push("--add-dir", ...folders.map((f) => f.path));
-  args.push("--append-system-prompt", buildSystemContext(options.agentId, folders, options.agentId ? ensureFilesDir(workingDirectory) : null, Boolean(options.goals)));
+  args.push("--append-system-prompt", buildSystemContext(options.agentId, folders, options.agentId ? ensureFilesDir(workingDirectory) : null, Boolean(options.goals), colleagues(options)));
   args.push("-p", message);
 
   return { claudePath, args, env };

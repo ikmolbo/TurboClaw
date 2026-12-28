@@ -43,7 +43,7 @@ const SCHEMA = `
 `;
 
 /** What each version of the database added, in order. Never change one: add another. */
-const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEFAULT 7; ALTER TABLE goals ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0", "ALTER TABLE goals ADD COLUMN rules TEXT NOT NULL DEFAULT ''"];
+const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEFAULT 7; ALTER TABLE goals ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0", "ALTER TABLE goals ADD COLUMN rules TEXT NOT NULL DEFAULT ''", "ALTER TABLE tasks ADD COLUMN after_id INTEGER REFERENCES tasks(id)"];
 export const DEFAULT_REVIEW = 7;
 
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -157,11 +157,18 @@ export class Goals extends Store {
     return goal.due && next >= goal.due ? null : next;
   }
 
+  /** Whether it has to wait for another task to be done first. */
+  private isBlocked(task: GoalTask): boolean {
+    if (!task.after_id) return false;
+    const { status } = this.task(task.after_id);
+    return status !== "done" && status !== "dropped";
+  }
+
   /** What there is for this agent to do now: started, due, not dated, or not yet done this time round. */
   private ready(goal: Goal, agent: string): GoalTask[] {
     const today = this.today();
     return this.tasks(goal.id).filter((t) => {
-      if (t.agent !== agent || (t.status !== "todo" && t.status !== "doing")) return false;
+      if (t.agent !== agent || (t.status !== "todo" && t.status !== "doing") || this.isBlocked(t)) return false;
       if (t.every) {
         const { isDoneNow, isDueNow } = this.routine(t, goal);
         return isDueNow && !isDoneNow;
@@ -170,7 +177,25 @@ export class Goals extends Store {
     });
   }
 
-  /** Whether waking the goal's agent now would be any use. */
+  /** Which agents have something to do for a goal now: whoever leads it, and those it has given tasks to. */
+  workers(id: number): string[] {
+    const goal = this.goal(id);
+    if (goal.status !== "active") return [];
+    const helpers = [...new Set(this.tasks(id).map((t) => t.agent))].filter((a) => a !== goal.agent && this.ready(goal, a).length > 0);
+    return [...(this.hasWork(id) ? [goal.agent] : []), ...helpers];
+  }
+
+  /** Who can get on now that a task is done: whoever was waiting for it, and the lead if that was the last one. */
+  freedBy(taskId: number): string[] {
+    const { goal_id } = this.task(taskId);
+    const goal = this.goal(goal_id);
+    if (goal.status !== "active") return [];
+    const open = this.tasks(goal_id).filter((t) => t.status !== "done" && t.status !== "dropped");
+    const freed = open.filter((t) => t.after_id === taskId && this.ready(goal, t.agent).some((r) => r.id === t.id)).map((t) => t.agent);
+    return [...new Set([...freed, ...(open.length ? [] : [goal.agent])])];
+  }
+
+  /** Whether waking the goal's lead now would be any use. */
   hasWork(id: number): boolean {
     const goal = this.goal(id);
     if (goal.status !== "active") return false;
@@ -251,7 +276,7 @@ export class Goals extends Store {
     });
   }
 
-  addTask(by: string, goalId: number, input: { title: string; agent?: string; details?: string; due?: string; every?: string }): GoalTask {
+  addTask(by: string, goalId: number, input: { title: string; agent?: string; details?: string; due?: string; every?: string; after?: number }): GoalTask {
     const goal = this.goal(goalId);
     if (!input.title.trim()) throw new GoalError("Give the task a title.");
     const every = input.every?.toLowerCase().replace(/\s/g, "") || null;
@@ -260,9 +285,15 @@ export class Goals extends Store {
     }
     const due = this.day(input.due, "the date");
     if (every && due) throw new GoalError("A repeated task has no date of its own. It goes on until the goal ends.");
+    if (input.after) {
+      const first = this.task(input.after);
+      if (first.goal_id !== goalId) throw new GoalError(`T${first.id} belongs to another goal.`);
+      if (first.every) throw new GoalError(`T${first.id} is repeated, so it's never over. Choose a task that's done once.`);
+      if (every) throw new GoalError("A repeated task can't wait for another one.");
+    }
     return this.change((db) => {
-      const { id } = db.query("INSERT INTO tasks (goal_id, agent, title, details, status, due, every) VALUES (?, ?, ?, ?, 'todo', ?, ?) RETURNING id")
-        .get(goalId, input.agent ?? goal.agent, input.title.trim(), input.details?.trim() ?? "", due, every) as { id: number };
+      const { id } = db.query("INSERT INTO tasks (goal_id, agent, title, details, status, due, every, after_id) VALUES (?, ?, ?, ?, 'todo', ?, ?, ?) RETURNING id")
+        .get(goalId, input.agent ?? goal.agent, input.title.trim(), input.details?.trim() ?? "", due, every, input.after ?? null) as { id: number };
       this.log(db, { goal: goalId, task: id, by, kind: "note" });
       return this.task(id);
     });
@@ -278,11 +309,18 @@ export class Goals extends Store {
     });
   }
 
+  /** An agent leaves other agents' tasks to them, unless it takes one over on purpose. */
+  private checkIsIts(by: string, task: GoalTask): void {
+    if (by === "person" || by === task.agent) return;
+    throw new GoalError(`T${task.id} is ${task.agent}'s, who is woken to do it. If you really have to do it instead, take it over first: turboclaw task edit T${task.id} --for ${by}`);
+  }
+
   /** Take a task on. Only one agent can, however many ask at once. */
   startTask(by: string, id: number): GoalTask {
     return this.change((db) => {
       const task = this.task(id);
       if (task.status === "done" || task.status === "dropped") throw new GoalError(`T${id} is already ${task.status}.`);
+      this.checkIsIts(by, task);
       if (task.status === "doing" && !task.every) {
         const [started] = this.all<LogEntry>("SELECT * FROM log WHERE task_id = ? AND kind = 'started' ORDER BY id DESC LIMIT 1", id);
         if (started && started.by !== by) throw new GoalError(`${started.by} started T${id} on ${shortDay(started.day)}.`);
@@ -299,6 +337,7 @@ export class Goals extends Store {
       const task = this.task(id);
       if (!result.trim()) throw new GoalError("Say what was done, in a sentence. It's all the next session will know.");
       if (!task.every && task.status === "done") throw new GoalError(`T${id} is already done.`);
+      this.checkIsIts(by, task);
       if (task.every && this.routine(task).isDoneNow) throw new GoalError(`T${id} is already done for ${task.every === "week" ? "this week" : "today"}. To add to it, use: turboclaw goal log G${task.goal_id}`);
       db.query("UPDATE tasks SET status = ? WHERE id = ?").run(task.every ? "todo" : "done", id);
       this.log(db, { goal: task.goal_id, task: id, by, kind: "done", text: result, link });
@@ -445,7 +484,7 @@ export class Goals extends Store {
     const [reviewed] = this.entries(goal.id, ["review"], 1);
     if (review && goal.agent === agent) {
       lines.push(review <= today
-        ? `REVIEW DUE (${every(goal.review_every)}). Before anything else, step back and compare the results with the aim: what worked, what didn't, and is the measure moving? ${goal.ask_first ? "Keep to the plan for now. If it should change, add a task for your person to agree the change, and set it waiting with what you suggest and why. Then" : "Change the plan and the tasks to suit, yourself, now. Then"}: turboclaw goal review G${goal.id} "what you found and what you ${goal.ask_first ? "suggest" : "changed"}", line up tasks to last until the next review, and carry on with the day's work`
+        ? `REVIEW DUE (${every(goal.review_every)}). Before anything else, load the turboclaw-goals skill and follow its “Reviewing” steps: are the results moving towards the aim, what worked, what didn't, and what should change? ${goal.ask_first ? "Keep to the plan for now. If it should change, add a task for your person to agree the change, and set it waiting with what you suggest and why. Then" : "Change the plan and the tasks to suit, yourself, now. Then"}: turboclaw goal review G${goal.id} "what you found and what you ${goal.ask_first ? "suggest" : "changed"}", line up tasks to last until the next review, and carry on with the day's work`
         : `Next review: ${shortDay(review)}`);
     }
     if (reviewed) lines.push(`Last review, ${shortDay(reviewed.day)}: ${oneLine(reviewed.text, 600)}`);
@@ -456,7 +495,7 @@ export class Goals extends Store {
       const last = this.lastSaid(t);
       return last ? ` — ${last.kind === "answer" ? "answered: " : ""}${oneLine(last.text, 300)}` : "";
     };
-    const describe = (t: GoalTask) => `T${t.id} ${oneLine(t.title, 200)}${t.details ? ` (${oneLine(t.details, 300)})` : ""}`;
+    const describe = (t: GoalTask) => `T${t.id} ${oneLine(t.title, 200)}${t.details ? ` (${oneLine(t.details, 300)}${t.details.length > 300 ? ` turboclaw task show T${t.id} has the rest` : ""})` : ""}`;
     const routines = mine.filter((t) => t.every && t.status !== "waiting").map((t) => ({ t, p: this.routine(t, goal) }));
     list("Regular work", routines.map(({ t, p }) => {
       const week = t.every === "week" ? "this week" : "today";
@@ -466,15 +505,16 @@ export class Goals extends Store {
     }));
     const once = mine.filter((t) => !t.every);
     list("Started, not finished", once.filter((t) => t.status === "doing").map((t) => describe(t) + said(t)));
-    const todo = once.filter((t) => t.status === "todo");
+    const todo = once.filter((t) => t.status === "todo" && !this.isBlocked(t));
     list("Overdue", todo.filter((t) => t.due && t.due < today).map((t) => `${describe(t)}, due ${shortDay(t.due!)}${said(t)}`));
     list("Due today", todo.filter((t) => t.due === today).map((t) => describe(t) + said(t)));
     list("Next, in order", todo.filter((t) => !t.due).map((t) => describe(t) + said(t)), 5);
     list("Later", todo.filter((t) => t.due && t.due > today).map((t) => `${describe(t)}, ${shortDay(t.due!)}`), 5);
+    list("Not until something else is done", once.filter((t) => t.status === "todo" && this.isBlocked(t)).map((t) => `${describe(t)}, after T${t.after_id} (${this.task(t.after_id!).agent})`), 5);
     list("Waiting, so leave these unless you have the answer", mine.filter((t) => t.status === "waiting").map((t) => describe(t) + said(t)));
-    list("Other agents are doing", open.filter((t) => t.agent !== agent).map((t) => `${describe(t)}: ${t.agent}, ${t.status}`), 5);
+    list("Other agents are doing", open.filter((t) => t.agent !== agent).map((t) => `${describe(t)}: ${t.agent}, ${t.status}${t.status === "waiting" || t.status === "doing" ? said(t) : ""}`), 8);
     const isOver = goal.due !== null && today >= goal.due;
-    if (goal.agent === agent && !isOver && !once.some((t) => t.status === "todo" || t.status === "doing")) {
+    if (goal.agent === agent && !isOver && open.every((t) => t.agent === agent) && !once.some((t) => t.status === "todo" || t.status === "doing")) {
       lines.push(routines.length
         ? `NOTHING IS LINED UP for the regular work. Before today's, decide what it will be each time for the next week, going by the aim, the plan and what has done well, and without repeating what's finished. Add each as a task of its own, with no --every: turboclaw task add G${goal.id} "the topic or step". Then do the first. Only skip this if the regular work is the same every time.`
         : `NOTHING IS LINED UP. Work out what comes next from the aim, the plan and what has done well, and add the next week or so of tasks: turboclaw task add G${goal.id} "…". Then do the first.`);

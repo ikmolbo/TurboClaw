@@ -39,6 +39,8 @@ export interface GoalTask {
   due: string | null;
   /** Set for something done again and again: day, weekday, week, or days such as "mon,thu". */
   every: string | null;
+  /** The task that has to be done before this one can start. */
+  after_id: number | null;
 }
 
 export interface LogEntry {

@@ -214,7 +214,7 @@ export interface Goal {
 
 export interface GoalDetail {
   plan: string;
-  tasks: { id: number; agent: string; title: string; details: string; status: TaskStatus; due: string | null; every: string | null; routine: RoutineProgress | null }[];
+  tasks: { id: number; agent: string; title: string; details: string; status: TaskStatus; due: string | null; every: string | null; after_id: number | null; routine: RoutineProgress | null }[];
   /** Newest first. */
   log: { id: number; at: number; task: number | null; by: string; kind: LogKind; text: string; link: string | null; value: number | null }[];
 }
