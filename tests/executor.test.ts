@@ -347,6 +347,24 @@ describe("executor — executePrompt()", () => {
     expect(contextValue).toContain("support");
   });
 
+  test("passes extra folders that exist, and says what they are for", async () => {
+    spawnMock.mockImplementationOnce((_cmd, args) => {
+      const proc = makeFakeProc();
+      lastSpawnArgs = args;
+      setImmediate(() => proc._triggerExit());
+      return proc;
+    });
+    const config = makeConfig();
+    config.agents["test-agent"].extra_folders = [{ path: import.meta.dir, about: "the tests" }, { path: "/not/there" }];
+
+    await executePrompt(WORK_DIR, "hello", { agentId: "test-agent", config });
+
+    const at = lastSpawnArgs.indexOf("--add-dir");
+    expect(lastSpawnArgs.slice(at, at + 3)).toEqual(["--add-dir", import.meta.dir, "--append-system-prompt"]);
+    expect(lastSpawnArgs[at + 3]).toContain(`${import.meta.dir}: the tests`);
+    expect(lastSpawnArgs[at + 3]).not.toContain("/not/there");
+  });
+
   // -------------------------------------------------------------------------
   // 11. No circuit breaker or rate limiter: module imports must not reference them
   // -------------------------------------------------------------------------

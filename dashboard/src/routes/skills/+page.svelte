@@ -4,19 +4,20 @@
 	import Pick from '#lib/app/Pick.svelte';
 	import Confirm from '#lib/app/Confirm.svelte';
 	import FolderDialog from '#lib/app/FolderDialog.svelte';
-	import { api, change, live, names, type Saved } from '#lib/app/live.svelte.js';
+	import { api, change, live, names, url, type Saved, type Skill } from '#lib/app/live.svelte.js';
 	import { moment } from '#lib/app/format.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { FolderAddIcon, PlusSignIcon } from '@hugeicons/core-free-icons';
+	import { Delete02Icon, FolderAddIcon, PlusSignIcon } from '@hugeicons/core-free-icons';
 
 	const s = $derived(live.state!);
 	let find = $state('');
 	let adding = $state(false);
 	let removing = $state('');
+	let deleting = $state<Skill | null>(null);
 	let choices = $state<Record<string, string>>({});
 	const matches = $derived(s.skills.filter((k) => `${k.name} ${k.about}`.toLowerCase().includes(find.toLowerCase())));
 	const differ = $derived(s.copies.filter((c) => c.options.length > 1));
@@ -24,6 +25,7 @@
 	const title = { default: 'Your skills', added: '', builtIn: 'Built in' };
 
 	const share = () => change(api<Saved & { moved: number; left: number }>('POST', 'share-skills', { choices: $state.snapshot(choices) }), 'Skills shared');
+	const remove = (k: Skill) => change(api<Saved>('DELETE', `${url('skills', k.name)}?folder=${encodeURIComponent(k.folder)}`), `${k.name} deleted`);
 	const removeFolder = (folder: string) => change(api<Saved>('DELETE', `skill-folders?path=${encodeURIComponent(folder)}`), 'Folder removed from the list. Its files are still there');
 </script>
 
@@ -60,12 +62,13 @@
 			</div>
 			<ul class="flex flex-col divide-y border-y text-sm">
 				{#each matches.filter((k) => k.folder === folder.path) as k (k.name)}
-					<li>
+					<li class="flex items-center gap-2">
 						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-						<a class="hover:bg-muted flex flex-wrap items-center gap-x-6 gap-y-1 py-3" href="{resolve('/skills/[id]', { id: k.name })}{k.hidden ? `?in=${encodeURIComponent(k.folder)}` : ''}">
+						<a class="hover:bg-muted flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-1 py-3" href="{resolve('/skills/[id]', { id: k.name })}{k.hidden ? `?in=${encodeURIComponent(k.folder)}` : ''}">
 							<span class="min-w-56 flex-1"><span class="flex items-center gap-2 font-medium">{k.name}{#if k.hidden}<Badge variant="outline">Same name as another</Badge>{/if}</span><span class="text-muted-foreground line-clamp-2">{k.about}</span></span>
 							<span class="text-muted-foreground">{k.hidden ? 'Can’t be used' : k.usedBy.length ? `Used by ${names(k.usedBy)}` : 'Not used'}</span>
 						</a>
+						{#if !k.builtIn}<Button variant="ghost" size="icon" aria-label="Delete {k.name}" onclick={() => (deleting = k)}><HugeiconsIcon icon={Delete02Icon} strokeWidth={2} /></Button>{/if}
 					</li>
 				{:else}
 					<li class="text-muted-foreground py-3">{folder.missing ? 'This folder can’t be found.' : find ? 'No matches in this folder.' : 'No skills in this folder yet.'}</li>
@@ -76,3 +79,4 @@
 </Page>
 <FolderDialog bind:open={adding} title="Add a skills folder" action="Add this folder" skills taken={s.folders.map((f) => f.path)} onchoose={(path) => change(api<Saved>('POST', 'skill-folders', { path }), 'Folder added')} />
 <Confirm bind:open={() => removing !== '', (o) => { if (!o) removing = ''; }} title="Remove this folder?" text="{losing.length ? `${names(losing)} will lose the skills in it. ` : ''}The files stay where they are." action="Remove folder" onconfirm={() => removeFolder(removing)} />
+<Confirm bind:open={() => deleting !== null, (o) => { if (!o) deleting = null; }} title="Delete {deleting?.name}?" text={deleting?.usedBy.length ? `${names(deleting.usedBy)} will lose this skill.` : 'No agents are using it.'} action="Delete skill" onconfirm={() => remove(deleting!)} />
