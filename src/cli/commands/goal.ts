@@ -5,6 +5,7 @@ import { parseArgs } from "util";
 import { plainText } from "../plain-text";
 import { loadConfig, type Config } from "../../config/index";
 import { GoalError, Goals, every, goalsFile, shortDay, type Goal, type GoalStatus, type GoalTask, type LogEntry } from "../../lib/goals";
+import { tellPerson } from "../../lib/person";
 import { readWake, removeWake, setWake, wakeAgents } from "../../lib/goal-wake";
 
 const HELP = `Goals: work that goes on for days or weeks
@@ -261,7 +262,17 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
       if (freed.length) console.log(`Woke ${freed.join(", ")}, who can go on now.`);
       return 0;
     }
-    case "wait": goals.waitTask(by, idOf(first, "T"), text); console.log("Recorded. Tell your person what you need."); return 0;
+    case "wait": {
+      const id = idOf(first, "T");
+      goals.waitTask(by, id, text);
+      const task = goals.task(id);
+      const goal = goals.goal(task.goal_id);
+      // The lead tells its person itself. Nobody reads what the others say, so the lead's bot passes it on
+      const isTold = by !== goal.agent && by !== "person" && goal.status === "active"
+        && await tellPerson(config, goal.agent, `${config.agents[by]?.name ?? by} needs an answer for “${task.title}”, for the goal “${goal.title}”:\n\n${text}\n\nReply here and I'll pass it on.`, queueDir);
+      console.log(isTold ? "Recorded, and your person has been asked on Telegram." : by === goal.agent ? "Recorded. Tell your person what you need." : "Recorded. Your person can see it in the dashboard.");
+      return 0;
+    }
     case "answer": {
       const id = idOf(first, "T");
       goals.answerTask(by, id, text);

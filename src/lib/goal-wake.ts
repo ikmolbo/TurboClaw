@@ -9,6 +9,7 @@ import path from "path";
 import type { Config } from "../config";
 import { getNextRunTime, loadTaskFiles, saveTask } from "../scheduler";
 import { GoalError, type Goal, type Goals } from "./goals";
+import { personOf } from "./person";
 import { writeIncoming } from "./queue";
 
 const jobFile = (tasksDir: string, goalId: number) => path.join(tasksDir, `goal-${goalId}.yaml`);
@@ -63,10 +64,10 @@ export async function wakeAgents(goals: Goals, goalId: number, agents: string[],
     if (!agent || isQueued(id)) continue;
     const isLead = id === goal.agent;
     // Only the lead reports to the person: a message from everyone, every day, would soon be ignored
-    const chat = isLead && agent.telegram ? agent.heartbeat?.telegram_chat_id ?? config.allowed_users?.[0] : undefined;
+    const chat = isLead ? personOf(config, id)?.chat : undefined;
     const now = Date.now();
     await writeIncoming({
-      channel: chat ? "telegram" : "internal", sender: "scheduler", senderId: chat ? String(chat) : "scheduler", agentId: id,
+      channel: chat ? "telegram" : "internal", sender: "scheduler", senderId: chat ?? "scheduler", agentId: id,
       message: isLead
         ? `Work on your goal G${goalId} now. Your records above say where it stands. Do what is due, following the plan, and record each thing as you finish it. Look at what other agents have done for it, and help if one is stuck. Don't stop to ask unless you can't go on without an answer. Then reply with a short update for your person: what was done, with links, what you changed, and anything that's waiting for them.`
         : `Do your tasks for goal G${goalId} now, which ${goal.agent} leads. Your records above say what they are. Record each one as you finish it, with a link to what you made and anything ${goal.agent} should know: nobody reads your reply. If you can't go on, use turboclaw task wait and say exactly what you need.`,

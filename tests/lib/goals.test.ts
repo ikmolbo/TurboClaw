@@ -254,7 +254,7 @@ describe("knowing when to stop", () => {
     const since = now.getTime();
     now = new Date(since + 60_000);
     work();
-    goals.countTries(id, "roger", since);
+    return goals.countTries(id, "roger", since);
   };
 
   test("a task that gets nowhere three times waits for the person, whose answer starts it afresh", () => {
@@ -263,7 +263,8 @@ describe("knowing when to stop", () => {
     const other = goals.addTask("roger", id, { title: "Undated" });
     for (const day of [5, 6]) session(day, id, () => { goals.startTask("roger", task.id); goals.note("roger", id, "Tried again"); });
     expect(goals.task(task.id).status).toBe("doing");
-    session(7, id, () => goals.note("roger", id, "The password is wrong"));
+    const news = session(7, id, () => goals.note("roger", id, "The password is wrong"));
+    expect(news).toEqual([expect.stringMatching(/^I've stopped trying “Log in”[^]*The password is wrong/)]);
     expect(goals.task(task.id).status).toBe("waiting");
     expect(goals.lastSaid(task)).toMatchObject({ by: "turboclaw", text: expect.stringContaining("The password is wrong") });
     expect(goals.task(other.id)).toMatchObject({ status: "todo", strikes: 0 }); // It was never its turn
@@ -305,7 +306,7 @@ describe("knowing when to stop", () => {
     session(7, id, () => goals.note("roger", id, "Something"));
     for (const day of [8, 9]) session(day, id);
     expect(goals.goal(id).status).toBe("active");
-    session(10, id);
+    expect(session(10, id)).toEqual([expect.stringContaining("I've paused the goal “Grow”")]);
     expect(goals.goal(id).status).toBe("paused");
     expect(goals.entries(id, ["status"])[0]!.by).toBe("turboclaw");
 

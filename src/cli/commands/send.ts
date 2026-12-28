@@ -1,4 +1,4 @@
-import { writeOutgoing } from "../../lib/queue";
+import { tellPerson } from "../../lib/person";
 import type { Config } from "../../config/index";
 
 export async function sendCommand(args: string[], config?: Config): Promise<void> {
@@ -26,20 +26,7 @@ export async function sendCommand(args: string[], config?: Config): Promise<void
   // Get queue dir from env or use default
   const queueDir = process.env.TURBOCLAW_QUEUE_DIR;
 
-  // Get agent config for telegram details
-  const agentConfig = config?.agents?.[agentId];
-  const botToken = agentConfig?.telegram?.bot_token;
-  const chatId = agentConfig?.heartbeat?.telegram_chat_id;
-
-  // Write to outgoing queue
-  await writeOutgoing(
-    {
-      channel: "telegram",
-      senderId: chatId ? String(chatId) : agentId,
-      message,
-      timestamp: Date.now(),
-      ...(botToken && { botToken }),
-    },
-    queueDir
-  );
+  // Without a bot of its own, it mustn't go out through another agent's
+  const sent = await tellPerson(config, agentId, message, queueDir);
+  console.log(sent ? "Sent." : `Not sent: ${agentId} has no Telegram bot, or there are no allowed_users in the settings.`);
 }

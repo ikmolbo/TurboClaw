@@ -72,7 +72,7 @@ Only this reaches them. A subagent you start yourself has none of their instruct
 3. If one task needs another's result, add `--after T3`. Its agent is woken as soon as T3 is done.
 4. They're woken when the goal is worked on. To start them now: `turboclaw goal work G1`.
 5. **Then stop.** Tell your person who is doing what, and end there. They work in sessions of their own, perhaps hours from now, so don't wait, check on them, or do their work for them. You're woken when there's something for you, and at the latest when everything is done.
-6. You stay responsible. When you're woken, look at what they finished before you build on it, help if one is waiting, and tell your person what they need to know: only you report to them.
+6. You stay responsible. When you're woken, look at what they finished before you build on it, help if one is waiting, and tell your person what they need to know: only you report to them. If another agent has a question, they're asked on Telegram in your name. When they reply to you, pass it on with `turboclaw task answer T3 "…"`, which wakes that agent.
 
 Don't give away what you can do in a few minutes yourself, and don't give an agent something its own instructions don't allow.
 

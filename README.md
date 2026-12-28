@@ -357,7 +357,7 @@ The dashboard's Goals page shows the same, and is where you can agree a plan, ch
 
 One agent can lead a goal and give tasks to others, for example a chief of staff who sets the goal up with you and shares out the work. Each is woken when it has something to do, or as soon as the task it was waiting for is done. Only the lead sends you updates.
 
-A task that isn't finished is tried again the next time the goal is worked on. After three sessions with nothing to show for it, or six if the agent noted some progress, TurboClaw stops trying and asks you what to do. When you answer an agent's question, it carries on straight away. A goal whose lead records nothing three times running is paused.
+A task that isn't finished is tried again the next time the goal is worked on. After three sessions with nothing to show for it, or six if the agent noted some progress, TurboClaw stops trying and asks you what to do, on Telegram through the lead's bot if it has one, and in the dashboard. When you answer an agent's question, it carries on straight away. A goal whose lead records nothing three times running is paused.
 
 Goals are in `~/.turboclaw/goals.db`, an SQLite database that all agents share. It's copied daily to `~/.turboclaw/state/goals-backup`, for the last seven days. Don't put it in a folder that syncs between machines, which can damage it.
 

@@ -541,10 +541,12 @@ export class Goals extends Store {
    * After a session for a goal: count what it was meant to get done and didn't.
    * What has been tried too often waits for the person, and a goal whose lead
    * keeps getting nowhere is paused, rather than using up tokens for ever.
+   * Returns what the person should be told, for the lead to send.
    */
-  countTries(goalId: number, agent: string, since: number): void {
+  countTries(goalId: number, agent: string, since: number, name = agent): string[] {
+    const news: string[] = [];
     const goal = this.goal(goalId);
-    if (goal.status !== "active") return;
+    if (goal.status !== "active") return news;
     const said = this.all<LogEntry>("SELECT * FROM log WHERE goal_id = ? AND by = ? AND at >= ? AND kind != 'auto'", goalId, agent, since);
     const finishedSomething = said.some((e) => e.kind === "done");
     const isNew = (t: GoalTask) => this.all("SELECT 1 FROM log WHERE task_id = ? AND at < ? LIMIT 1", t.id, since).length === 0;
@@ -562,6 +564,7 @@ export class Goals extends Store {
         const last = this.lastSaid(task) ?? this.entries(goalId, ["auto", "note"], 1)[0];
         db.query("UPDATE tasks SET status = 'waiting' WHERE id = ?").run(task.id);
         this.log(db, { goal: goalId, task: task.id, by: "turboclaw", kind: "waiting", text: `${agent} has been woken for this several times and hasn't finished it, so it's stopped trying. Say what to do differently, or drop it.${last ? ` The last thing noted was: ${oneLine(last.text, 300)}` : ""}` });
+        news.push(`${agent === goal.agent ? "I've" : `${name} has`} stopped trying “${task.title}”, for the goal “${goal.title}”, because several tries got nowhere.${last ? ` The last note was: ${oneLine(last.text, 400)}` : ""}\n\nReply with what to do differently, or tell me to drop it.`);
       }
 
       if (agent !== goal.agent) return;
@@ -569,8 +572,12 @@ export class Goals extends Store {
       const strikes = said.length && !isOver ? 0 : goal.strikes + 1;
       db.query("UPDATE goals SET strikes = ? WHERE id = ?").run(strikes, goalId);
       if (strikes < 3) return;
+      news.push(isOver
+        ? `The goal “${goal.title}” ended on ${shortDay(goal.due!)} but was never closed, so I've paused it. Shall I finish it, or carry on until a later date?`
+        : `I've paused the goal “${goal.title}”, because I worked on it three times and had nothing to show for it. Reply to start it again, or to change the plan.`);
       this.setStatus("turboclaw", goalId, "paused", isOver ? "It ended, but was never closed. Finish it, or give it a later end date and start it again" : `${agent} was woken for it three times and recorded nothing. See Activity for what happened, then start it again`);
     });
+    return news;
   }
 
   // ── Keeping it safe ───────────────────────────────────────────────────────

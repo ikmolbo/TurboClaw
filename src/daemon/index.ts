@@ -30,6 +30,7 @@ import { describeStep, History, type Run } from "../lib/history";
 import { Memories, memoryFile } from "../lib/memory";
 import { importMemoryFiles } from "../lib/memory-import";
 import { ensureTidyJob } from "../lib/memory-tidy";
+import { tellPerson } from "../lib/person";
 import { stopCommands } from "../lib/processes";
 import { addBuiltInSkills } from "../lib/skills";
 import { getOrCreateSessionId, readSessionId, writeSessionId } from "../lib/sessions";
@@ -274,7 +275,11 @@ export async function handleMessage(
     try {
       noteSession(options.goals, goalId, agentId, startedAt, result);
       // Stopped by a person isn't the agent's failure
-      if (result.error !== "it was stopped") options.goals.countTries(goalId, agentId, startedAt);
+      if (result.error === "it was stopped") return;
+      const lead = options.goals.goal(goalId).agent;
+      for (const news of options.goals.countTries(goalId, agentId, startedAt, agent.name)) {
+        tellPerson(config, lead, news, options.queueDir).catch((error) => logger.error("Could not send word about a goal", error));
+      }
     } catch (error) {
       logger.error("Could not record how work on the goal went", error);
     }

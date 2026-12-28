@@ -72,6 +72,12 @@ test("a lead shares work out, and each agent is woken when it can start", async 
   expect((await turboclaw(["goal", "work", "G1"])).out).toContain("Nobody"); // It's in the queue already
   expect(queued()).toEqual([expect.objectContaining({ agentId: "sam", channel: "internal", jobId: "goal-1", sessionMode: "isolated", message: expect.stringContaining("which roger leads") })]);
 
+  const outgoing = path.join(home, ".turboclaw", "queue", "outgoing");
+  expect((await turboclaw(["task", "wait", "T1", "Which century?"], "sam")).out).toContain("asked on Telegram");
+  const [asked] = fs.readdirSync(outgoing);
+  expect(JSON.parse(fs.readFileSync(path.join(outgoing, asked!), "utf-8"))).toMatchObject({ senderId: "42", botToken: "1:x", message: expect.stringMatching(/sam needs an answer for “Research”[^]*Which century\?/) });
+  for (const f of fs.readdirSync(incoming)) fs.rmSync(path.join(incoming, f));
+  expect((await turboclaw(["task", "answer", "T1", "The 19th"], "roger")).out).toContain("Woke sam");
   expect((await turboclaw(["task", "done", "T1", "Ten topics"], "sam")).out).toContain("Woke roger, who can go on now");
   expect(queued().find((m) => m.agentId === "roger")).toMatchObject({ channel: "telegram", senderId: "42", message: expect.stringContaining("Work on your goal G1") });
 }, 30_000);

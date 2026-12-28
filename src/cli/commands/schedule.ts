@@ -4,6 +4,7 @@ import * as YAML from "yaml";
 import { select, text, confirm, intro, outro, cancel } from "@clack/prompts";
 import type { Task } from "../../scheduler/index";
 import type { Config } from "../../config/index";
+import { personOf } from "../../lib/person";
 import { validateTask, getNextRunTime, saveTask } from "../../scheduler/index";
 import chalk from "chalk";
 
@@ -34,10 +35,9 @@ function parseFlags(args: string[]): Record<string, string> {
 function answerTo(agentId: string | undefined, asked: string | undefined, config?: Config): { chat: string | null; why?: string } {
   if (asked === "none") return { chat: null, why: "you asked for that" };
   if (asked) return { chat: asked };
-  const agent = agentId ? config?.agents?.[agentId] : undefined;
-  if (!agent?.telegram) return { chat: null, why: `${agentId} has no Telegram bot` };
-  const chat = agent.heartbeat?.telegram_chat_id ?? config?.allowed_users?.[0];
-  return chat ? { chat: String(chat) } : { chat: null, why: "there are no allowed_users in the settings" };
+  const person = personOf(config, agentId);
+  if (person) return { chat: person.chat };
+  return { chat: null, why: agentId && config?.agents?.[agentId]?.telegram ? "there are no allowed_users in the settings" : `${agentId} has no Telegram bot` };
 }
 
 /**
