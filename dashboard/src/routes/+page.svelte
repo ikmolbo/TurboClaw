@@ -13,7 +13,7 @@
 	const s = $derived(live.state!);
 	let run = $state('');
 	const next = $derived((s.power.paused ? [] : s.jobs).filter((j) => j.next).sort((a, b) => a.next! - b.next!).slice(0, 6));
-	const link = (p: Problem) => (p.page === 'agent' && p.about ? resolve('/agent/[id]', { id: p.about }) : p.page === 'agent' ? resolve('/agent') : p.page === 'jobs' ? resolve('/jobs') : p.page === 'mcp' ? resolve('/mcp') : p.page === 'skills' ? resolve('/skills') : resolve('/settings'));
+	const link = (p: Problem) => (p.page === 'agent' && p.about ? resolve('/[id]', { id: p.about }) : p.page === 'agent' ? resolve('/agent') : p.page === 'jobs' ? resolve('/jobs') : p.page === 'mcp' ? resolve('/mcp') : p.page === 'skills' ? resolve('/skills') : resolve('/settings'));
 	const seen = (p: Problem) => api('POST', 'seen', { id: p.id }).then(refresh, showError);
 </script>
 
@@ -53,7 +53,7 @@
 					<Card.Action><Badge variant={agent.doing ? 'default' : 'secondary'}>{agent.doing ? 'Working' : s.power.paused ? 'Stopped' : 'Idle'}</Badge></Card.Action>
 				</Card.Header>
 				<Card.Content class="line-clamp-3 flex-1 wrap-anywhere">{agent.doing ? `${agent.doing.title} (${length(Date.now() - agent.doing.since)})` : agent.last ? `Last: ${agent.last.title}` : 'Nothing yet'}</Card.Content>
-				<Card.Footer><Button variant="outline" size="sm" href={resolve('/agent/[id]', { id: agent.id })}>Open {agent.name}</Button></Card.Footer>
+				<Card.Footer><Button variant="outline" size="sm" href={resolve('/[id]', { id: agent.id })}>Open {agent.name}</Button></Card.Footer>
 			</Card.Root>
 		{/each}
 	</div>

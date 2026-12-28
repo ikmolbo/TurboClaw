@@ -8,7 +8,7 @@
 
 <Field.FieldSet>
 	<Field.FieldLegend class="sr-only">{legend}</Field.FieldLegend>
-	<Field.FieldGroup class="grid gap-4 md:grid-cols-2">
+	<Field.FieldGroup class="gap-4">
 		{#each options as o (o.id)}
 			<Field.Field orientation="horizontal" data-disabled={o.locked || undefined}>
 				<Checkbox id="{legend}-{o.id}" disabled={o.locked} bind:checked={() => o.locked || chosen.includes(o.id), (on) => set(o.id, on)} />

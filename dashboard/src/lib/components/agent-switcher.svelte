@@ -9,10 +9,10 @@
 	import { BotIcon, Tick02Icon, UnfoldMoreIcon } from '@hugeicons/core-free-icons';
 
 	const sidebar = Sidebar.useSidebar();
-	const current = $derived(page.route.id === '/agent/[id]' ? live.state!.agents.find((a) => a.id === page.params.id) : undefined);
+	const current = $derived(page.route.id === '/[id]' ? live.state!.agents.find((a) => a.id === page.params.id) : undefined);
 	function open(id?: string) {
 		sidebar.setOpenMobile(false);
-		goto(id ? resolve('/agent/[id]', { id }) : resolve('/agent'));
+		goto(id ? resolve('/[id]', { id }) : resolve('/agent'));
 	}
 </script>
 

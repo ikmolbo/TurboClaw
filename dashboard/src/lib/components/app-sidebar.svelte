@@ -17,9 +17,9 @@
 	let search = $state('');
 
 	type Link = { title: string; url: string };
-	const agents = $derived(live.state!.agents.map((a): Link => ({ title: a.name, url: resolve('/agent/[id]', { id: a.id }) })));
+	const agents = $derived(live.state!.agents.map((a): Link => ({ title: a.name, url: resolve('/[id]', { id: a.id }) })));
 	const nav = $derived([
-		{ title: 'Overview', items: [{ title: 'Home', url: resolve('/') }, { title: 'Activity', url: resolve('/activity') }, { title: 'Jobs', url: resolve('/jobs') }] },
+		{ title: 'Overview', items: [{ title: 'Home', url: resolve('/').replace(/\/$/, '') }, { title: 'Activity', url: resolve('/activity') }, { title: 'Jobs', url: resolve('/jobs') }] },
 		{ title: 'Agents', items: agents },
 		{ title: 'Set up', items: [{ title: 'Skills', url: resolve('/skills') }, { title: 'MCP servers', url: resolve('/mcp') }, { title: 'Settings', url: resolve('/settings') }] }
 	]);
@@ -72,7 +72,7 @@
 						{/each}
 					</Sidebar.Menu>
 					{#if group.title === 'Agents' && !search.trim()}
-						<Button class="mx-2 mt-2" variant="outline" size="sm" href={resolve('/agent/[id]', { id: 'new' })} onclick={done}><HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />New agent</Button>
+						<Button class="mx-2 mt-2" variant="outline" size="sm" href={resolve('/[id]', { id: 'new' })} onclick={done}><HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />New agent</Button>
 					{/if}
 				</Sidebar.GroupContent>
 			</Sidebar.Group>
