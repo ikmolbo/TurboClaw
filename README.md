@@ -226,7 +226,9 @@ turboclaw agents show <id>         # Show agent details
 turboclaw agents remove <id>       # Remove agent
 ```
 
-The `add` wizard prompts for name, provider, model, memory mode, Telegram bot token, and skills. It then writes the config, scaffolds the working directory with default templates (`AGENTS.md`, `HEARTBEAT.md`, `ONBOARDING.md`), and links the skills you chose.
+The `add` wizard prompts for name, provider, model, memory mode, Telegram bot token, and skills. It then writes the config, scaffolds the working directory with default templates (`AGENTS.md`, `ROLE.md`, `HEARTBEAT.md`, `ONBOARDING.md`), and links the skills you chose.
+
+An agent's `ROLE.md` says what it does, what to give it and what it won't do. TurboClaw tells the agent it at the start of each session, whichever program it runs in, and the other agents can read it with `turboclaw agents show <agent>` to decide who should do a job. Everything else about an agent, such as its personality, tools and limits, goes in `AGENTS.md`.
 
 An agent's standing instructions are in `AGENTS.md` in its working directory. Claude Code only reads that file if there is no `CLAUDE.md` there or in a folder above it, and needs version 2.1.277 or later. Agents made by earlier versions of TurboClaw have a `CLAUDE.md`, which keeps working. To switch one over, rename the file, and don't keep both.
 
@@ -357,7 +359,9 @@ The dashboard's Goals page shows the same, and is where you can agree a plan, ch
 
 One agent can lead a goal and give tasks to others, for example a chief of staff who sets the goal up with you and shares out the work. Each is woken when it has something to do, or as soon as the task it was waiting for is done. Only the lead sends you updates.
 
-A task that isn't finished is tried again the next time the goal is worked on. After three sessions with nothing to show for it, or six if the agent noted some progress, TurboClaw stops trying and asks you what to do, on Telegram through the lead's bot if it has one, and in the dashboard. When you answer an agent's question, it carries on straight away. A goal whose lead records nothing three times running is paused.
+A single job needs no goal: `turboclaw task add "…" --for support`. That agent is woken to do it, and whoever gave it is woken with the result, to use it or send it back. You can give one yourself, there or on the Goals page.
+
+A task that isn't finished is tried again the next time the goal is worked on, or after an hour for a single job. After three sessions with nothing to show for it, or six if the agent noted some progress, TurboClaw stops trying and asks you what to do, on Telegram through the lead's bot if it has one, and in the dashboard. When you answer an agent's question, it carries on straight away. A goal whose lead records nothing three times running is paused.
 
 Goals are in `~/.turboclaw/goals.db`, an SQLite database that all agents share. It's copied daily to `~/.turboclaw/state/goals-backup`, for the last seven days. Don't put it in a folder that syncs between machines, which can damage it.
 
@@ -481,7 +485,8 @@ src/
     harness-sessions.ts      # Which conversation in each belongs to which session
     mcp.ts                   # Gives agents their MCP servers, and tests them
     goals.ts                 # Long-term goals, and what agents are told about them
-    goal-wake.ts             # The job that wakes an agent to work on a goal
+    goal-wake.ts             # Wakes agents for goals and tasks, and takes results back
+    role.ts                  # Reads an agent's ROLE.md
     memory.ts                # What agents remember, and what they start with
     memory-import.ts         # Takes in memories from files
     memory-tidy.ts           # The weekly job

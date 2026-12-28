@@ -20,6 +20,7 @@ export interface State {
   mcp: Mcp[];
   jobs: Job[];
   goals: Goal[];
+  tasks: SingleTask[];
   recent: RunSummary[];
   /** Changes whenever something new is added to the activity record. */
   activity: string;
@@ -65,7 +66,7 @@ export interface Agent {
   last: RunSummary | null;
 }
 
-export type AgentFile = "instructions" | "heartbeat";
+export type AgentFile = "instructions" | "role" | "heartbeat";
 export interface TextFile {
   name: string;
   text: string;
@@ -212,6 +213,20 @@ export interface Goal {
   rules: string;
   /** When the agent works on it, as a cron schedule. Null for only when asked. */
   wake: string | null;
+}
+
+/** A task given to an agent by itself. */
+export interface SingleTask {
+  id: number;
+  title: string;
+  agent: string;
+  /** Who gave it, or null for a person. */
+  from: string | null;
+  status: TaskStatus;
+  due: string | null;
+  /** The result, the question, or whatever was last noted. */
+  said: string;
+  link: string | null;
 }
 
 export interface GoalDetail {

@@ -82,6 +82,43 @@ test("a lead shares work out, and each agent is woken when it can start", async 
   expect(queued().find((m) => m.agentId === "roger")).toMatchObject({ channel: "telegram", senderId: "42", message: expect.stringContaining("Work on your goal G1") });
 }, 30_000);
 
+test("a single job goes to another agent, and its result comes back", async () => {
+  const incoming = path.join(home, ".turboclaw", "queue", "incoming");
+  /** Take what's in the queue, as TurboClaw would. */
+  const take = () => fs.readdirSync(incoming).map((f) => {
+    const m = JSON.parse(fs.readFileSync(path.join(incoming, f), "utf-8"));
+    fs.rmSync(path.join(incoming, f));
+    return m;
+  });
+  expect((await turboclaw(["task", "add", "Look into the refund", "--for", "sam", "--details", "Order 1042"], "roger")).out).toContain("T1 given to sam, who has been woken to do it. Don't wait");
+  expect(take()).toEqual([expect.objectContaining({ agentId: "sam", channel: "internal", sessionMode: "isolated", jobName: "Task: Look into the refund", message: expect.stringContaining("which roger gave you") })]);
+  expect((await turboclaw(["goal"], "roger")).out).toContain("No goals yet");
+  expect((await turboclaw(["task", "list"], "roger")).out).toContain("T1 [todo] Look into the refund — sam, for roger");
+
+  await turboclaw(["task", "done", "T1", "Charged twice"], "sam");
+  expect(take()).toEqual([expect.objectContaining({ agentId: "roger", channel: "telegram", senderId: "42", sessionMode: "current", message: expect.stringMatching(/sam has finished T1[^]*Charged twice[^]*task again T1/) })]);
+  expect((await turboclaw(["task", "again", "T1", "Which day?"], "roger")).out).toContain("sam has been woken to fix it");
+  expect(take()).toHaveLength(1);
+  await turboclaw(["task", "drop", "T1", "Not my job"], "sam");
+  expect(take()).toEqual([expect.objectContaining({ agentId: "roger", message: expect.stringMatching(/won't be doing T1[^]*Not my job/) })]);
+
+  // One from a person is reported on by whoever does it
+  await turboclaw(["task", "add", "Write a post", "--for", "roger"]);
+  expect(take()).toEqual([expect.objectContaining({ agentId: "roger", channel: "telegram", message: expect.stringContaining("reply with the result for your person") })]);
+  await turboclaw(["task", "done", "T2", "Written"], "roger");
+  expect(take()).toEqual([]);
+  expect((await turboclaw(["task", "add", "Something"], "roger")).err).toContain("--for");
+}, 30_000);
+
+test("agents can read each other's roles", async () => {
+  fs.mkdirSync(path.join(home, "sam"));
+  fs.writeFileSync(path.join(home, "sam", "ROLE.md"), "# Role\n<!-- An example -->\n");
+  expect((await turboclaw(["agents", "show", "sam"], "roger")).out).toContain("no ROLE.md yet");
+  fs.writeFileSync(path.join(home, "sam", "ROLE.md"), "# Role\nLooks after customers");
+  expect((await turboclaw(["agents", "show", "sam"], "roger")).out).toContain("Looks after customers");
+  expect((await turboclaw(["agents", "list"], "roger")).out).toContain(`Role: ${path.join(home, "sam", "ROLE.md")}`);
+}, 30_000);
+
 test("mistakes say what to do, and change nothing", async () => {
   for (const [line, said] of [
     [["goal", "add", "x"], "--agent"], [["goal", "add", "x", "--agent", "nobody"], "no agent called nobody"], [["goal", "add", "x", "--agent", "sam", "--target", "lots"], "isn't a number"],

@@ -7,6 +7,7 @@ import os from "os";
 import { format } from "date-fns";
 import type { Config } from "../config";
 import { ensureFilesDir } from "../lib/files";
+import { readRole } from "../lib/role";
 import { mcpArgs } from "../lib/mcp";
 import type { Usage } from "../lib/history";
 import type { Goals } from "../lib/goals";
@@ -75,7 +76,7 @@ export function findClaudePath(): string {
 /**
  * Build a system context string with date, timezone, and OS info
  */
-function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], filesDir?: string | null, hasGoals = false, colleagues: string[] = []): string {
+function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], filesDir?: string | null, hasGoals = false, colleagues: string[] = [], role = ""): string {
   // "Wednesday 18th February 2026"
   const dateStr = format(new Date(), "EEEE do MMMM yyyy");
 
@@ -95,13 +96,14 @@ function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], files
   if (agentId) {
     context += ` Your agent ID is: ${agentId}`;
   }
+  if (role) context += `\n\nYour role, from ROLE.md. Your colleagues can read it too, to know what to give you:\n${role}`;
   if (filesDir) {
     context += `\n\nAttachments people send you are saved in ${filesDir}. Keep other files you download or make there too, unless your instructions give them another place. Name them yyyymmdd-lowercase-filename.ext, such as ${format(new Date(), "yyyyMMdd")}-sales-report.pdf, starting with the date you save them.`;
   }
   if (hasGoals) {
     context += "\n\nFor work that will go on for days or weeks, keep a goal, so that each session carries on where the last one stopped. Before you set one up, use the turboclaw-goals skill, which starts by interviewing your person, one question at a time";
     if (colleagues.length) {
-      context += `\n\nOther agents work here too, each with its own instructions, skills and memory:\n${colleagues.map((c) => `- ${c}`).join("\n")}\nIf your person asks for something from one of them, or a job is better done by one, give it to them as a task in a goal, even if it's small: the turboclaw-goals skill says how, under “Giving tasks to other agents”. A helper you start yourself isn't one of them, so never pass its work off as theirs.`;
+      context += `\n\nOther agents work here too, each with its own instructions, skills and memory:\n${colleagues.map((c) => `- ${c}`).join("\n")}\nFor all of what one does, and what to give it: turboclaw agents show <agent>. If your person asks for something from one of them, or a job is better done by one, give it to them: turboclaw task add "…" --for <agent> --details "…". They're woken to do it, and you're woken with the result. For work that goes on, or has several steps, use a goal. The turboclaw-goals skill has more, under “Giving tasks to other agents”. A helper you start yourself isn't one of them, so never pass its work off as theirs.`;
     }
   }
   if (folders.length > 0) {
@@ -198,7 +200,7 @@ function executeElsewhere(harness: OtherHarness, workingDirectory: string, messa
     const run: HarnessRun = {
       program, cwd: workingDirectory, message, env: baseEnv(options), options, callbacks,
       providerName: agent.provider, provider: options.config!.providers[agent.provider], model: agent.model,
-      systemContext: `${buildSystemContext(options.agentId, folders, ensureFilesDir(workingDirectory), Boolean(options.goals), colleagues(options))}\n\n${REPLY_CONTEXT}`,
+      systemContext: `${buildSystemContext(options.agentId, folders, ensureFilesDir(workingDirectory), Boolean(options.goals), colleagues(options), readRole(workingDirectory))}\n\n${REPLY_CONTEXT}`,
     };
     handle = begin(run);
   };
@@ -269,7 +271,7 @@ function buildSpawnParams(
 
   const folders = extraFolders(options);
   if (folders.length > 0) args.push("--add-dir", ...folders.map((f) => f.path));
-  args.push("--append-system-prompt", buildSystemContext(options.agentId, folders, options.agentId ? ensureFilesDir(workingDirectory) : null, Boolean(options.goals), colleagues(options)));
+  args.push("--append-system-prompt", buildSystemContext(options.agentId, folders, options.agentId ? ensureFilesDir(workingDirectory) : null, Boolean(options.goals), colleagues(options), options.agentId ? readRole(workingDirectory) : ""));
   args.push("-p", message);
 
   return { claudePath, args, env };

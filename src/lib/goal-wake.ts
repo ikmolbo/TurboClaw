@@ -43,37 +43,61 @@ export function removeWake(tasksDir: string, goalId: number): void {
   fs.rmSync(jobFile(tasksDir, goalId), { force: true });
 }
 
-/** Wake these agents to work on a goal. Returns who was, leaving out any that are about to be anyway. */
+/** Put a message about a goal in an agent's queue, unless there's one there already. */
+async function queueFor(goal: Goal, id: string, message: string, options: { reports: boolean; sessionMode: "isolated" | "current" }, config: Config, queueDir: string): Promise<boolean> {
+  if (!config.agents[id]) return false;
+  const jobId = `goal-${goal.id}`;
+  const incoming = path.join(queueDir, "incoming");
+  const isQueued = fs.existsSync(incoming) && fs.readdirSync(incoming).some((file) => {
+    try {
+      const queued = JSON.parse(fs.readFileSync(path.join(incoming, file), "utf-8"));
+      return queued.jobId === jobId && queued.agentId === id;
+    } catch {
+      return false; // Just taken from the queue
+    }
+  });
+  if (isQueued) return false;
+  const chat = options.reports ? personOf(config, id)?.chat : undefined;
+  const now = Date.now();
+  await writeIncoming({
+    channel: chat ? "telegram" : "internal", sender: "scheduler", senderId: chat ?? "scheduler", agentId: id, message,
+    timestamp: now, messageId: `goal-${goal.id}-${id}-${now}`, sessionMode: options.sessionMode, jobId, jobName: goal.single ? `Task: ${goal.title}` : `Goal G${goal.id}: ${goal.title}`,
+  }, queueDir);
+  return true;
+}
+
+/** Wake these agents to work on a goal, or a single task. Returns who was, leaving out any that are about to be anyway. */
 export async function wakeAgents(goals: Goals, goalId: number, agents: string[], config: Config, queueDir: string): Promise<string[]> {
   const goal = goals.goal(goalId);
-  const jobId = `goal-${goalId}`;
-  const incoming = path.join(queueDir, "incoming");
-  const isQueued = (agent: string) =>
-    fs.existsSync(incoming) && fs.readdirSync(incoming).some((file) => {
-      try {
-        const queued = JSON.parse(fs.readFileSync(path.join(incoming, file), "utf-8"));
-        return queued.jobId === jobId && queued.agentId === agent;
-      } catch {
-        return false; // Just taken from the queue
-      }
-    });
-
+  const nameOf = (id: string) => config.agents[id]?.name ?? id;
+  const stuck = "If you can't go on, use turboclaw task wait and say exactly what you need.";
   const woken: string[] = [];
   for (const id of agents) {
-    const agent = config.agents[id];
-    if (!agent || isQueued(id)) continue;
     const isLead = id === goal.agent;
-    // Only the lead reports to the person: a message from everyone, every day, would soon be ignored
-    const chat = isLead ? personOf(config, id)?.chat : undefined;
-    const now = Date.now();
-    await writeIncoming({
-      channel: chat ? "telegram" : "internal", sender: "scheduler", senderId: chat ?? "scheduler", agentId: id,
-      message: isLead
+    const [task] = goal.single ? goals.tasks(goalId) : [];
+    const message = task
+      ? `Do the task T${task.id} now, “${task.title}”, which ${isLead ? "your person" : nameOf(goal.agent)} gave you. Your records above have the details. When it's done, record the result with turboclaw task done T${task.id} "…", with --link if you made something. ${stuck} ${isLead ? "Then reply with the result for your person." : `Say what ${nameOf(goal.agent)} should know in what you record: nobody reads your reply.`}`
+      : isLead
         ? `Work on your goal G${goalId} now. Your records above say where it stands. Do what is due, following the plan, and record each thing as you finish it. Look at what other agents have done for it, and help if one is stuck. Don't stop to ask unless you can't go on without an answer. Then reply with a short update for your person: what was done, with links, what you changed, and anything that's waiting for them.`
-        : `Do your tasks for goal G${goalId} now, which ${goal.agent} leads. Your records above say what they are. Record each one as you finish it, with a link to what you made and anything ${goal.agent} should know: nobody reads your reply. If you can't go on, use turboclaw task wait and say exactly what you need.`,
-      timestamp: now, messageId: `goal-${goalId}-${id}-${now}`, sessionMode: "isolated", jobId, jobName: `Goal G${goalId}: ${goal.title}`,
-    }, queueDir);
-    woken.push(id);
+        : `Do your tasks for goal G${goalId} now, which ${goal.agent} leads. Your records above say what they are. Record each one as you finish it, with a link to what you made and anything ${goal.agent} should know: nobody reads your reply. ${stuck}`;
+    // Only the lead reports to the person: a message from everyone, every day, would soon be ignored
+    if (await queueFor(goal, id, message, { reports: isLead, sessionMode: "isolated" }, config, queueDir)) woken.push(id);
   }
+  if (woken.length) goals.markWoken(goalId);
   return woken;
+}
+
+/** Take the result of a single task back to the agent that gave it. */
+export async function returnResult(goals: Goals, taskId: number, config: Config, queueDir: string): Promise<boolean> {
+  const task = goals.task(taskId);
+  const goal = goals.goal(task.goal_id);
+  if (!goal.single || goal.agent === task.agent) return false;
+  const last = goals.lastSaid(task);
+  const said = `${last?.text ?? ""}${last?.link ? `\n${last.link}` : ""}`;
+  const name = config.agents[task.agent]?.name ?? task.agent;
+  return queueFor(goal, goal.agent, task.status === "done"
+    ? `${name} has finished T${task.id}, “${task.title}”, which you gave them:\n\n${said}\n\nCheck it against what you asked for. If it isn't right, send it back: turboclaw task again T${task.id} "what to fix". If it is, go on with whatever it was for, then tell your person what they need to know, in a few lines.`
+    : `${name} won't be doing T${task.id}, “${task.title}”, which you gave them:\n\n${said}\n\nDecide what to do about it, and tell your person if they need to know.`,
+  // In the conversation where it was probably given, so it's clear what it was for
+  { reports: true, sessionMode: "current" }, config, queueDir);
 }

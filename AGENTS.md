@@ -17,6 +17,7 @@ One process, the daemon (`src/daemon/index.ts`), does everything. Once a second 
 - Agents may still be told to use the old ways, `memory read`, `memory write` and `--consolidated`, so those must keep working.
 - An agent is told what it remembers and where its goals stand in front of its message, not in the system prompt: changing that during a conversation means paying for the whole of it again. Memories are given once, when a session starts. Goals are given then, on the first message of each day, and after someone else changes a goal.
 - The brief is worked out from the records each time. Don't store anything that could be worked out, such as how many were missed.
+- A task given by itself has a goal of its own, with `single` set, which is never shown as one. `Goals.goals()` leaves those out.
 - Every change goes in the log, in the same transaction. Change the tables only by adding a new `user_version`, because agents and the daemon may be running different versions for a moment.
 - `turboclaw goal due` exits 0 for work to do, 1 for none and 2 for a mistake, as a job's check should.
 - To see how a real agent gets on over several days, fake the clock with `bun --preload`, and put a `turboclaw` that does the same early in `PATH`.
@@ -38,6 +39,7 @@ One process, the daemon (`src/daemon/index.ts`), does everything. Once a second 
 - **Never return or log a key.** The API only gives the last few characters (`src/dashboard/secrets.ts`).
 - **Skills are linked, never copied**, into an agent's `.claude/skills`.
 - **A job's check** exits 0 to run the job, 1 for nothing to do, and anything else means the check is broken.
+- **Agents can read each other's `ROLE.md`**, and nothing else of each other's: never show them another's instructions or memories.
 - **Agents' instructions are in `AGENTS.md`.** Claude Code ignores that file if a `CLAUDE.md` is there too, so never create both.
 
 ## Bun

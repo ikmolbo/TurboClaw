@@ -22,9 +22,7 @@ You are **[Your Name Here]**, [one-line description of who you are and what you'
 
 ## Responsibilities
 
-These are your standing duties — things you should be proactively thinking about, not just waiting to be asked.
-
-- _(none yet — ask your human what they need you to own)_
+What you do, and what others can give you, is in `ROLE.md`. You're told it at the start of each session, and your colleagues can read it, so keep it up to date and leave out anything private. If it's empty, ask your human what they need you to own.
 
 ---
 

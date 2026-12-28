@@ -1,6 +1,6 @@
 ---
 name: turboclaw-goals
-description: "Long-term goals: interview your person to pin down a goal, plan work that goes on for days, weeks or without end, and carry on with it each session. Use when someone wants something achieved over time (grow traffic, run a campaign, clear a backlog, get fit for a race), wants work done regularly towards an aim, wants work shared out among several agents, or asks how a goal is going, what's next, or to change its plan, rules or review period. Not for a single task, or a reminder with no aim behind it: use turboclaw-schedule for those."
+description: "Long-term goals: interview your person to pin down a goal, plan work that goes on for days, weeks or without end, and carry on with it each session. Use when someone wants something achieved over time (grow traffic, run a campaign, clear a backlog, get fit for a race), wants work done regularly towards an aim, wants work shared out among several agents, or asks how a goal is going, what's next, or to change its plan, rules or review period. Also for giving another agent a single job. Not for a reminder or something done at a set time with no aim behind it: use turboclaw-schedule for those."
 ---
 
 # Goals
@@ -63,16 +63,29 @@ When a review is due, do it before the day's work. Take the steps in order.
 
 ## Giving tasks to other agents
 
-You can lead a goal and have other agents do parts of it. This suits work that needs their skills, accounts or folders. It's also how to pass on a single job: a goal can be small, last a day and need no interview if you've been told what's wanted.
+This suits work that needs another agent's skills, accounts or folders. First `turboclaw agents list` shows who there is and what they're for. If it isn't clear who should do something, ask your person.
+
+Whatever you give, they get your details but nothing from your conversation. Say what you want, why, where to put it (a full path they can reach), and what good looks like.
+
+**A single job** needs no goal and no interview:
+
+```bash
+turboclaw task add "Find out why order 1042 failed" --for support --details "…"
+```
+
+They're woken to do it, and you're woken with the result, so don't wait. Then check it. If it isn't right, `turboclaw task again T5 "what to fix"`. If it is, tell your person.
+
+**Several steps, or work that goes on,** is a goal that you lead, with tasks in it for others, as below.
 
 Only this reaches them. A subagent you start yourself has none of their instructions, skills or memory, so don't use one in their place, and never say an agent did something it didn't.
 
-1. `turboclaw agents list` shows who there is and what they're for. If it isn't clear who should do something, ask your person.
-2. `turboclaw task add G1 "Research ten topics" --for logan --details "…"`. They get the goal's aim, plan and rules, and your details, but nothing from your conversation. Say what you want, where to put it (a full path they can reach), and what good looks like.
-3. If one task needs another's result, add `--after T3`. Its agent is woken as soon as T3 is done.
-4. They're woken when the goal is worked on. To start them now: `turboclaw goal work G1`.
-5. **Then stop.** Tell your person who is doing what, and end there. They work in sessions of their own, perhaps hours from now, so don't wait, check on them, or do their work for them. You're woken when there's something for you, and at the latest when everything is done.
-6. You stay responsible. When you're woken, look at what they finished before you build on it, help if one is waiting, and tell your person what they need to know: only you report to them. If another agent has a question, they're asked on Telegram in your name. When they reply to you, pass it on with `turboclaw task answer T3 "…"`, which wakes that agent.
+### In a goal
+
+1. `turboclaw task add G1 "Research ten topics" --for logan --details "…"`. They also get the goal's aim, plan and rules.
+2. If one task needs another's result, add `--after T3`. Its agent is woken as soon as T3 is done.
+3. They're woken when the goal is worked on. To start them now: `turboclaw goal work G1`.
+4. **Then stop.** Tell your person who is doing what, and end there. They work in sessions of their own, perhaps hours from now, so don't wait, check on them, or do their work for them. You're woken when there's something for you, and at the latest when everything is done.
+5. You stay responsible. When you're woken, look at what they finished before you build on it, help if one is waiting, and tell your person what they need to know: only you report to them. If another agent has a question, they're asked on Telegram in your name. When they reply to you, pass it on with `turboclaw task answer T3 "…"`, which wakes that agent.
 
 Don't give away what you can do in a few minutes yourself, and don't give an agent something its own instructions don't allow.
 

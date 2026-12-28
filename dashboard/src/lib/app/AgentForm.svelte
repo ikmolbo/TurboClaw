@@ -34,7 +34,7 @@
 		name: agent?.name ?? '', about: agent?.about ?? '', provider: agent?.provider ?? firstProvider?.name ?? '',
 		model: agent?.model ?? (firstProvider && firstProvider.harness !== 'claude' ? '' : s.settings.defaultModel), folder: agent?.folder ?? '', extraFolders: (agent?.extraFolders ?? []).map(({ path, about }) => ({ path, about })), memory: agent?.memory ?? 'own',
 		skills: agent?.skills ?? [], mcp: agent?.mcp ?? [], heartbeat: String(agent?.heartbeat ?? 0),
-		texts: { instructions: files.instructions.text, heartbeat: files.heartbeat.text }
+		texts: { instructions: files.instructions.text, role: files.role.text, heartbeat: files.heartbeat.text }
 	};
 	let draft = $state($state.snapshot(start));
 	let saving = $state(false);
@@ -218,8 +218,9 @@
 		</Tabs.Content>
 		<Tabs.Content value="files" class="flex flex-col gap-4">
 			<div class="flex flex-wrap gap-2" role="group" aria-label="File">
-				{#each ['instructions', 'heartbeat'] as AgentFile[] as key (key)}<Button size="sm" variant={file === key ? 'secondary' : 'ghost'} aria-pressed={file === key} onclick={() => (file = key)}>{files[key].name}</Button>{/each}
+				{#each ['instructions', 'role', 'heartbeat'] as AgentFile[] as key (key)}<Button size="sm" variant={file === key ? 'secondary' : 'ghost'} aria-pressed={file === key} onclick={() => (file = key)}>{files[key].name}</Button>{/each}
 			</div>
+			{#if file === 'role'}<p class="text-muted-foreground text-sm">What it does, what to give it and what it won’t do. It’s told this every time, and the other agents can read it to see who should do what, so leave out anything private.</p>{/if}
 			<Textarea class="min-h-96 font-mono" aria-label={files[file].name} spellcheck={false} bind:value={draft.texts[file]} />
 		</Tabs.Content>
 		{#if agent}

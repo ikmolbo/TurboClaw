@@ -6,7 +6,7 @@ import { plainText } from "../plain-text";
 import { loadConfig, type Config } from "../../config/index";
 import { GoalError, Goals, every, goalsFile, shortDay, type Goal, type GoalStatus, type GoalTask, type LogEntry } from "../../lib/goals";
 import { tellPerson } from "../../lib/person";
-import { readWake, removeWake, setWake, wakeAgents } from "../../lib/goal-wake";
+import { readWake, removeWake, returnResult, setWake, wakeAgents } from "../../lib/goal-wake";
 
 const HELP = `Goals: work that goes on for days or weeks
 
@@ -50,12 +50,19 @@ Goals
   goal work G1                           wake everyone who has work to do for it now
   goal start | pause | done | drop G1 ["why, or how it went"]
 
+A single job for another agent, with no goal
+  task add <title> --for agent [--details "…"] [--due 2027-01-15]
+                                         they're woken to do it now, or on that day, and you're
+                                         woken with the result
+  task list                              the ones still open, and those just finished
+
 Tasks
   task add G1 <title> [--due 2027-01-15 | --every day|weekday|week|mon,thu] [--details]
            [--for agent] [--after T1]     for another agent, or not until T1 is done
   task show T1                           its details and history
   task start T1
   task done T1 "what you did" [--link address or path]
+  task again T1 "what to fix"            send it back to be done better
   task wait T1 "what you need"           only your person, or something else, can move it on
   task answer T1 "what they said"
   task edit T1 [--title] [--details] [--due] [--for]
@@ -242,6 +249,16 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
 
   switch (command) {
     case "add": {
+      if (!/^G?\d+$/i.test(first ?? "")) {
+        if (!agent) throw new GoalError("Say who it's for, with --for, or which goal it's part of, such as G1.");
+        if (flag("every") || flag("after")) throw new GoalError("For --every or --after, make it part of a goal: turboclaw goal help");
+        const task = goals.addSingle(by, agent, { title: [first, ...rest].filter(Boolean).join(" "), details: flag("details"), due: flag("due") });
+        const name = config.agents[agent]!.name;
+        const isLater = Boolean(task.due && task.due > goals.today());
+        if (!isLater) await wakeAgents(goals, task.goal_id, [agent], config, queueDir);
+        console.log(`T${task.id} given to ${name}, who ${isLater ? `will be woken for it on ${shortDay(task.due!)}` : "has been woken to do it"}.${by === "person" ? "" : " Don't wait for it: you'll be woken with the result."}`);
+        return 0;
+      }
       const after = flag("after");
       const task = goals.addTask(by, idOf(first, "G"), { title: text, agent, details: flag("details"), due: flag("due"), every: flag("every"), after: after ? idOf(after, "T") : undefined });
       say(task, "added");
@@ -250,8 +267,24 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
     }
     case "show": {
       const task = goals.task(idOf(first, "T"));
-      console.log(`G${task.goal_id}\n${taskLine(goals, goals.goal(task.goal_id), task)}`);
+      const goal = goals.goal(task.goal_id);
+      console.log(`${goal.single ? `From ${goal.agent === task.agent ? "a person" : goal.agent}` : `G${goal.id}`}\n${taskLine(goals, goal, task)}`);
       for (const e of goals.entries(task.goal_id).filter((e) => e.task_id === task.id && e.text)) console.log(logLine(e));
+      return 0;
+    }
+    case "list": {
+      const singles = goals.singles(goals.today());
+      for (const { goal, task: t } of singles) {
+        const last = goals.lastSaid(t);
+        console.log(`T${t.id} [${t.status}] ${t.title} — ${t.agent}${goal.agent === t.agent ? "" : `, for ${goal.agent}`}${t.due ? `, on ${t.due}` : ""}${last ? `\n    ${last.text.replace(/\s+/g, " ").slice(0, 300)}${last.link ? ` ${last.link}` : ""}` : ""}`);
+      }
+      console.log(singles.length ? "Tasks in goals are under: turboclaw goal show G1" : "No single tasks. Those in goals are under: turboclaw goal show G1");
+      return 0;
+    }
+    case "again": {
+      const task = goals.sendBack(by, idOf(first, "T"), text);
+      const woken = goals.goal(task.goal_id).status === "active" ? await wakeAgents(goals, task.goal_id, [task.agent], config, queueDir) : [];
+      console.log(`T${task.id} sent back${woken.length ? `, and ${config.agents[task.agent]?.name ?? task.agent} has been woken to fix it. Don't wait for it` : ""}.`);
       return 0;
     }
     case "start": say(goals.startTask(by, idOf(first, "T")), "started"); return 0;
@@ -260,6 +293,7 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
       say(task, "done");
       const freed = await wakeAgents(goals, task.goal_id, goals.freedBy(task.id).filter((a) => a !== by), config, queueDir);
       if (freed.length) console.log(`Woke ${freed.join(", ")}, who can go on now.`);
+      if (await returnResult(goals, task.id, config, queueDir)) console.log(`${goals.goal(task.goal_id).agent} has been told.`);
       return 0;
     }
     case "wait": {
@@ -269,7 +303,7 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
       const goal = goals.goal(task.goal_id);
       // The lead tells its person itself. Nobody reads what the others say, so the lead's bot passes it on
       const isTold = by !== goal.agent && by !== "person" && goal.status === "active"
-        && await tellPerson(config, goal.agent, `${config.agents[by]?.name ?? by} needs an answer for “${task.title}”, for the goal “${goal.title}”:\n\n${text}\n\nReply here and I'll pass it on.`, queueDir);
+        && await tellPerson(config, goal.agent, `${config.agents[by]?.name ?? by} needs an answer for “${task.title}”${goal.single ? "" : `, for the goal “${goal.title}”`}:\n\n${text}\n\nReply here and I'll pass it on.`, queueDir);
       console.log(isTold ? "Recorded, and your person has been asked on Telegram." : by === goal.agent ? "Recorded. Tell your person what you need." : "Recorded. Your person can see it in the dashboard.");
       return 0;
     }
@@ -282,7 +316,13 @@ async function taskCommand(goals: Goals, by: string, args: string[], flags: Reco
       return 0;
     }
     case "edit": say(goals.editTask(idOf(first, "T"), { title: flag("title"), details: flag("details"), due: flag("due"), agent }), "changed"); return 0;
-    case "drop": goals.dropTask(by, idOf(first, "T"), text); console.log("Dropped."); return 0;
+    case "drop": {
+      const id = idOf(first, "T");
+      goals.dropTask(by, id, text);
+      if (goals.goal(goals.task(id).goal_id).agent !== by) await returnResult(goals, id, config, queueDir);
+      console.log("Dropped.");
+      return 0;
+    }
     case undefined:
     case "help": console.log(HELP); return 0;
     default: throw new GoalError(`There is no command “task ${command}”. See: turboclaw goal help`);

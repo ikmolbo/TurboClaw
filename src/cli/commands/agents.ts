@@ -6,6 +6,7 @@ import type { Config } from "../../config/index";
 import { expandPath, unexpandPath, loadConfig } from "../../config/index";
 import { editConfig, setValue } from "../../config/edit";
 import { linkSkill, listSkills, setAgentSkills } from "../../lib/skills";
+import { readRole, rolePath } from "../../lib/role";
 import * as prompts from "@clack/prompts";
 
 const logger = createLogger("cli");
@@ -479,6 +480,7 @@ export async function agentsCommand(args: string[], config: Config, configPath: 
         console.log(`  ${agent.id}`);
         console.log(`    Name: ${agent.name}`);
         if (config.agents[agent.id]?.about) console.log(`    For: ${config.agents[agent.id]!.about}`);
+        if (readRole(agent.workingDirectory)) console.log(`    Role: ${rolePath(agent.workingDirectory)}`);
         console.log(`    Model: ${agent.model}`);
         console.log(`    Heartbeat: ${!agent.heartbeat || agent.heartbeat.interval === false ? "Disabled" : `${agent.heartbeat.interval}s`}`);
         console.log(`    Memory: ${agent.memory_mode}`);
@@ -539,6 +541,8 @@ export async function agentsCommand(args: string[], config: Config, configPath: 
       if (agent.telegram) {
         console.log(`  Telegram: Configured`);
       }
+      const role = readRole(agent.workingDirectory);
+      console.log(role ? `\n${role}` : "\n  It has no ROLE.md yet, which would say what it does and what to give it.");
       break;
     }
 

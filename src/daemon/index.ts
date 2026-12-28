@@ -30,6 +30,7 @@ import { describeStep, History, type Run } from "../lib/history";
 import { Memories, memoryFile } from "../lib/memory";
 import { importMemoryFiles } from "../lib/memory-import";
 import { ensureTidyJob } from "../lib/memory-tidy";
+import { wakeAgents } from "../lib/goal-wake";
 import { tellPerson } from "../lib/person";
 import { stopCommands } from "../lib/processes";
 import { addBuiltInSkills } from "../lib/skills";
@@ -275,7 +276,12 @@ export async function handleMessage(
     try {
       noteSession(options.goals, goalId, agentId, startedAt, result);
       // Stopped by a person isn't the agent's failure
-      if (result.error === "it was stopped") return;
+      if (result.error === "it was stopped") {
+        // Without a schedule, it would only be started again in an hour
+        const [task] = options.goals.goal(goalId).single ? options.goals.tasks(goalId) : [];
+        if (task && task.agent === agentId && task.status !== "done" && task.status !== "dropped") options.goals.waitTask("turboclaw", task.id, "It was stopped while it was being done. Answer to have it carried on, or drop it.");
+        return;
+      }
       const lead = options.goals.goal(goalId).agent;
       for (const news of options.goals.countTries(goalId, agentId, startedAt, agent.name)) {
         tellPerson(config, lead, news, options.queueDir).catch((error) => logger.error("Could not send word about a goal", error));
@@ -614,6 +620,10 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
         try {
           memories.expire();
           for (const store of [goals, memories]) store.backUp();
+          // Not while stopped, or while the agent may still be on it
+          for (const { goalId, agent } of paused ? [] : goals.singlesToRetry()) {
+            if (!busyAgents.has(agent)) await wakeAgents(goals, goalId, [agent], config, queueDir);
+          }
         } catch (error) {
           logger.error("Could not look after the goals and memories", error);
         }

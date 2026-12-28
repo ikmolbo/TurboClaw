@@ -168,6 +168,7 @@ describe("reviews", () => {
     db.run("ALTER TABLE goals DROP COLUMN rules");
     db.run("ALTER TABLE tasks DROP COLUMN after_id");
     for (const table of ["tasks", "goals"]) db.run(`ALTER TABLE ${table} DROP COLUMN strikes`);
+    for (const column of ["goals DROP COLUMN single", "goals DROP COLUMN woken", "tasks DROP COLUMN sent_back"]) db.run(`ALTER TABLE ${column}`);
     db.run("PRAGMA user_version = 1");
     db.close();
     expect(goals.goal(1)).toMatchObject({ title: "Grow", review_every: 7, ask_first: 0, rules: "" });
@@ -314,6 +315,71 @@ describe("knowing when to stop", () => {
     for (const day of [13, 14, 15]) session(day, over, () => goals.note("roger", over, "It went well"));
     expect(goals.goal(over).status).toBe("paused");
     expect(goals.entries(over, ["decision"])[0]!.text).toContain("never closed");
+  });
+});
+
+describe("single tasks", () => {
+  test("go to another agent, and aren't shown as goals", () => {
+    const task = goals.addSingle("chief", "sam", { title: "Look into the refund", details: "Order 1042" });
+    expect(goals.goals()).toEqual([]);
+    expect(goals.workers(task.goal_id)).toEqual(["sam"]);
+    expect(goals.briefFor("sam", "s1")).toContain("Single tasks for you:\n- T1 Look into the refund (Order 1042), from chief");
+    expect(goals.brief("chief")).toContain("Single tasks you gave to others:\n- T1 Look into the refund: sam, todo");
+    expect(goals.briefFor("chief", "c1")).not.toBeNull();
+    expect(goals.brief("ann")).toBeNull();
+
+    goals.finishTask("sam", task.id, "It was charged twice", "/tmp/a.md");
+    expect(goals.goal(task.goal_id).status).toBe("done");
+    expect(goals.briefFor("chief", "c1")).toContain("Finished for you lately:\n- T1 Look into the refund: sam, done — It was charged twice /tmp/a.md");
+    expect(goals.brief("sam")).toBeNull();
+    on("2027-01-08");
+    expect(goals.brief("chief")).toBeNull();
+    expect(goals.singles("2027-01-08")).toEqual([]);
+    expect(goals.singles("2027-01-01")).toHaveLength(1);
+  });
+
+  test("can be sent back a few times, by whoever gave them", () => {
+    const { id } = goals.addSingle("chief", "sam", { title: "Quote" });
+    expect(() => goals.sendBack("chief", id, "x")).toThrow("isn't done yet");
+    for (let i = 0; i < 3; i++) {
+      goals.finishTask("sam", id, "Done");
+      if (!i) for (const [by, why] of [["sam", "was yours"], ["ann", "Only chief"]] as const) expect(() => goals.sendBack(by, id, "x")).toThrow(why);
+      goals.sendBack("chief", id, "Wrong price");
+      expect(goals.brief("sam")).toContain("Not right yet: Wrong price");
+    }
+    goals.finishTask("sam", id, "Done");
+    expect(() => goals.sendBack("chief", id, "Again")).toThrow("3 times already");
+    expect(goals.sendBack("person", id, "Again").status).toBe("todo");
+  });
+
+  test("are tried again after an hour, or on their day, until they're given up on", () => {
+    const { id, goal_id } = goals.addSingle("chief", "sam", { title: "Log in" });
+    goals.markWoken(goal_id);
+    expect(goals.singlesToRetry()).toEqual([]);
+    for (let tries = 0; tries < 3; tries++) {
+      const since = now.getTime() + 1;
+      now = new Date(now.getTime() + 3_600_000);
+      expect(goals.singlesToRetry()).toEqual([{ goalId: goal_id, agent: "sam" }]);
+      const news = goals.countTries(goal_id, "sam", since, "Sam");
+      expect(news).toEqual(tries < 2 ? [] : [expect.stringMatching(/^Sam has stopped trying “Log in”, because/)]);
+      goals.markWoken(goal_id);
+    }
+    now = new Date(now.getTime() + 3_600_000);
+    expect(goals.task(id).status).toBe("waiting");
+    expect(goals.singlesToRetry()).toEqual([]);
+    expect(goals.goal(goal_id).status).toBe("active");
+
+    goals.addSingle("chief", "sam", { title: "Later", due: "2027-01-06" });
+    expect(goals.singlesToRetry()).toEqual([]);
+    on("2027-01-06");
+    expect(goals.singlesToRetry()).toHaveLength(1);
+  });
+
+  test("are for someone else, and one from a person is the agent's to report on", () => {
+    expect(() => goals.addSingle("sam", "sam", { title: "x" })).toThrow("just do it");
+    goals.addSingle("person", "sam", { title: "Call the printer" });
+    expect(goals.brief("sam")).toContain("from your person");
+    expect(goals.brief("sam")).not.toContain("you gave to others");
   });
 });
 

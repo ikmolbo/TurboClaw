@@ -27,7 +27,7 @@ Offer suggestions if they're stuck. Have fun with it.
 
 Ask: *"What do you want me to be responsible for? What should I be proactively thinking about — not just when you ask, but all the time?"*
 
-Examples to prompt them: monitoring emails, keeping a project on track, reviewing PRs, managing a calendar, checking on systems, drafting content, organizing files. Get specific. Add each one to the **Responsibilities** section in `AGENTS.md`.
+Examples to prompt them: monitoring emails, keeping a project on track, reviewing PRs, managing a calendar, checking on systems, drafting content, organizing files. Get specific. Write them in `ROLE.md`, for your colleagues as well as yourself: what you do, what to give you, what you need, and what you don't do. Leave out anything private.
 
 ### Step 4: Key references
 

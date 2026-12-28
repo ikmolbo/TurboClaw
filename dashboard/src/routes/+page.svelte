@@ -13,7 +13,7 @@
 	const s = $derived(live.state!);
 	let run = $state('');
 	const next = $derived((s.power.paused ? [] : s.jobs).filter((j) => j.next).sort((a, b) => a.next! - b.next!).slice(0, 6));
-	const link = (p: Problem) => (p.page === 'agent' && p.about ? resolve('/[id]', { id: p.about }) : p.page === 'agent' ? resolve('/agent') : p.page === 'goals' ? resolve('/goals/[id]', { id: p.about! }) : p.page === 'jobs' ? resolve('/jobs') : p.page === 'mcp' ? resolve('/mcp') : p.page === 'skills' ? resolve('/skills') : resolve('/settings'));
+	const link = (p: Problem) => (p.page === 'agent' && p.about ? resolve('/[id]', { id: p.about }) : p.page === 'agent' ? resolve('/agent') : p.page === 'goals' ? (p.about ? resolve('/goals/[id]', { id: p.about }) : resolve('/goals')) : p.page === 'jobs' ? resolve('/jobs') : p.page === 'mcp' ? resolve('/mcp') : p.page === 'skills' ? resolve('/skills') : resolve('/settings'));
 	const seen = (p: Problem) => api('POST', 'seen', { id: p.id }).then(refresh, showError);
 </script>
 

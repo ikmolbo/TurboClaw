@@ -44,7 +44,8 @@ const SCHEMA = `
 
 /** What each version of the database added, in order. Never change one: add another. */
 const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEFAULT 7; ALTER TABLE goals ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0", "ALTER TABLE goals ADD COLUMN rules TEXT NOT NULL DEFAULT ''", "ALTER TABLE tasks ADD COLUMN after_id INTEGER REFERENCES tasks(id)",
-  "ALTER TABLE tasks ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0; ALTER TABLE goals ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0"];
+  "ALTER TABLE tasks ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0; ALTER TABLE goals ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE goals ADD COLUMN single INTEGER NOT NULL DEFAULT 0; ALTER TABLE goals ADD COLUMN woken INTEGER NOT NULL DEFAULT 0; ALTER TABLE tasks ADD COLUMN sent_back INTEGER NOT NULL DEFAULT 0"];
 export const DEFAULT_REVIEW = 7;
 /**
  * When to stop waking an agent for something it isn't getting done. A session
@@ -52,6 +53,9 @@ export const DEFAULT_REVIEW = 7;
  * that at least noted how it's going: big tasks can take a few sessions.
  */
 const MAX_STRIKES = 6;
+/** A single task has no schedule, so it's tried again after this long. */
+const RETRY_MS = 3_600_000;
+const MAX_SENT_BACK = 3;
 
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const daysBetween = (from: string, to: string) => Math.round((asDate(to).getTime() - asDate(from).getTime()) / 86_400_000);
@@ -80,7 +84,17 @@ export class Goals extends Store {
   // ── Reading ───────────────────────────────────────────────────────────────
 
   goals(): Goal[] {
-    return this.all<Goal>("SELECT * FROM goals ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'draft' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, id DESC");
+    return this.all<Goal>("SELECT * FROM goals WHERE single = 0 ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'draft' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, id DESC");
+  }
+
+  /** Single tasks, newest first, each with who gave it. Someone's, or everyone's: those that are open, or finished since a day. */
+  singles(since: string, agent?: string): { goal: Goal; task: GoalTask }[] {
+    const goals = this.all<Goal>(
+      `SELECT * FROM goals g WHERE single = 1 AND (status NOT IN ('done', 'dropped') OR EXISTS (SELECT 1 FROM log WHERE goal_id = g.id AND day >= ?))
+       AND (? IS NULL OR agent = ? OR EXISTS (SELECT 1 FROM tasks WHERE goal_id = g.id AND agent = ?)) ORDER BY id DESC`,
+      since, agent ?? null, agent ?? null, agent ?? null
+    );
+    return goals.flatMap((goal) => this.tasks(goal.id).slice(0, 1).map((task) => ({ goal, task })));
   }
 
   goal(id: number): Goal {
@@ -322,6 +336,47 @@ export class Goals extends Store {
     throw new GoalError(`T${task.id} is ${task.agent}'s, who is woken to do it. If you really have to do it instead, take it over first: turboclaw task edit T${task.id} --for ${by}`);
   }
 
+  /** Give another agent a task by itself. One from a person is the agent's own to report on. */
+  addSingle(by: string, agent: string, input: { title: string; details?: string; due?: string }): GoalTask {
+    if (by === agent) throw new GoalError("That's for you, so just do it. To do it later, use turboclaw schedule. For more than one session's work, use a goal.");
+    if (!input.title.trim()) throw new GoalError("Give the task a title.");
+    const lead = by === "person" ? agent : by;
+    return this.change((db) => {
+      const { id } = db.query("INSERT INTO goals (agent, title, status, start, single, review_every) VALUES (?, ?, 'active', ?, 1, NULL) RETURNING id").get(lead, input.title.trim(), this.today()) as { id: number };
+      this.log(db, { goal: id, by, kind: "status", text: "active" });
+      return this.addTask(by, id, { ...input, agent });
+    });
+  }
+
+  /** Have a task done again, with what's wrong. */
+  sendBack(by: string, id: number, why: string): GoalTask {
+    if (!why.trim()) throw new GoalError("Say what's wrong with it, and what would make it right.");
+    const task = this.task(id);
+    const goal = this.goal(task.goal_id);
+    if (task.every) throw new GoalError("A repeated task comes round again by itself. Say what to change with: turboclaw task edit");
+    if (task.status !== "done") throw new GoalError(`T${id} isn't done yet.`);
+    if (by === task.agent) throw new GoalError(`T${id} was yours. To do more on it, add another task.`);
+    if (by !== "person" && by !== goal.agent) throw new GoalError(`Only ${goal.agent}, who gave it, can send T${id} back.`);
+    if (by !== "person" && task.sent_back >= MAX_SENT_BACK) throw new GoalError(`T${id} has been sent back ${MAX_SENT_BACK} times already. Finish it yourself, get it done another way, or ask your person.`);
+    return this.change((db) => {
+      db.query("UPDATE tasks SET status = 'todo', strikes = 0, sent_back = sent_back + 1 WHERE id = ?").run(id);
+      if (goal.single) db.query("UPDATE goals SET status = 'active', strikes = 0 WHERE id = ?").run(goal.id);
+      this.log(db, { goal: goal.id, task: id, by, kind: "answer", text: `Not right yet: ${why.trim()}` });
+      return this.task(id);
+    });
+  }
+
+  /** Remember that someone was woken for this, so that a single task isn't tried again too soon. */
+  markWoken(id: number): void {
+    this.change((db) => db.query("UPDATE goals SET woken = ? WHERE id = ?").run(this.now().getTime(), id));
+  }
+
+  /** Single tasks that weren't finished last time, or whose day has come. */
+  singlesToRetry(): { goalId: number; agent: string }[] {
+    return this.all<Goal>("SELECT * FROM goals WHERE single = 1 AND status = 'active' AND woken <= ?", this.now().getTime() - RETRY_MS)
+      .flatMap((goal) => this.tasks(goal.id).filter((t) => this.ready(goal, t.agent).some((r) => r.id === t.id)).map((t) => ({ goalId: goal.id, agent: t.agent })));
+  }
+
   /** Take a task on. Only one agent can, however many ask at once. */
   startTask(by: string, id: number): GoalTask {
     return this.change((db) => {
@@ -348,6 +403,7 @@ export class Goals extends Store {
       if (task.every && this.routine(task).isDoneNow) throw new GoalError(`T${id} is already done for ${task.every === "week" ? "this week" : "today"}. To add to it, use: turboclaw goal log G${task.goal_id}`);
       db.query("UPDATE tasks SET status = ?, strikes = 0 WHERE id = ?").run(task.every ? "todo" : "done", id);
       this.log(db, { goal: task.goal_id, task: id, by, kind: "done", text: result, link });
+      this.closeSingle(db, task.goal_id, "done");
       return this.task(id);
     });
   }
@@ -372,9 +428,15 @@ export class Goals extends Store {
     });
   }
 
+  /** A single task's goal is over when the task is. */
+  private closeSingle(db: Database, goalId: number, status: "done" | "dropped"): void {
+    db.query("UPDATE goals SET status = ? WHERE id = ? AND single = 1").run(status, goalId);
+  }
+
   dropTask(by: string, id: number, why: string): void {
     this.change((db) => {
       const task = this.task(id);
+      this.closeSingle(db, task.goal_id, "dropped");
       db.query("UPDATE tasks SET status = 'dropped' WHERE id = ?").run(id);
       this.log(db, { goal: task.goal_id, task: id, by, kind: "decision", text: `Dropped “${task.title}”${why.trim() ? `: ${why.trim()}` : ""}` });
     });
@@ -437,14 +499,16 @@ export class Goals extends Store {
     const goals = this.goals();
     const active = goals.filter((g) => g.status === "active" && (g.agent === agent || this.tasks(g.id).some((t) => t.agent === agent && t.status !== "done" && t.status !== "dropped")));
     const quiet = goals.filter((g) => g.agent === agent && (g.status === "draft" || g.status === "paused"));
-    if (!active.length && !quiet.length) return null;
+    const singles = this.briefSingles(agent);
+    if (!active.length && !quiet.length && !singles) return null;
 
-    const parts = [`Where your long-term goals stand on ${shortDay(this.today())}, from TurboClaw's records. Go by this rather than what you remember.`];
+    const parts = [`Where your goals and tasks stand on ${shortDay(this.today())}, from TurboClaw's records. Go by this rather than what you remember.`];
     for (const goal of active) parts.push(this.briefOne(goal, agent, active.length));
     if (quiet.length) parts.push(quiet.map((g) => `G${g.id} ${g.title}: ${g.status === "draft" ? `not agreed yet, so don't start on it. When your person brings it up, load the turboclaw-goals skill and carry on interviewing them: turboclaw goal show G${g.id} has the answers so far, so ask the next question that isn't settled, one at a time, until you can say it all back and they agree` : "paused, so leave it"}.`).join("\n"));
-    if (active.length) {
+    if (singles) parts.push(singles);
+    if (active.length || singles) {
       parts.push([
-        "If you've been asked about something else, do that: this is only for when you work on a goal.",
+        "If you've been asked about something else, do that: this is only for when you work on these.",
         "You won't remember this session, and the next one will know only what you record. As you go:",
         "- turboclaw task start T1, then turboclaw task done T1 \"what you did\" --link <where it is>",
         "- turboclaw task wait T1 \"what you need\" when only your person can move it on, and tell them",
@@ -454,6 +518,25 @@ export class Goals extends Store {
       ].join("\n"));
     }
     return `<goals>\n${parts.join("\n\n")}\n</goals>`;
+  }
+
+  private briefSingles(agent: string): string {
+    const all = this.singles(addDays(this.today(), -2), agent);
+    const lines: string[] = [];
+    const list = (title: string, items: string[]) => {
+      if (items.length) lines.push(`${title}:`, ...items.slice(0, 8).map((i) => `- ${i}`), ...(items.length > 8 ? [`- and ${items.length - 8} more`] : []));
+    };
+    const said = (t: GoalTask) => {
+      const last = this.lastSaid(t);
+      return last ? ` — ${oneLine(last.text, 400)}${last.link ? ` ${last.link}` : ""}` : "";
+    };
+    const isOpen = ({ task }: { task: GoalTask }) => task.status !== "done" && task.status !== "dropped";
+    list("Single tasks for you", all.filter((s) => s.task.agent === agent && isOpen(s)).map(({ goal, task: t }) =>
+      `T${t.id} ${oneLine(t.title, 200)}${t.details ? ` (${oneLine(t.details, 800)}${t.details.length > 800 ? ` turboclaw task show T${t.id} has the rest` : ""})` : ""}, from ${goal.agent === agent ? "your person" : goal.agent}${t.due ? `, for ${shortDay(t.due)}` : ""}${t.status === "waiting" ? ", WAITING" : ""}${said(t)}`));
+    const given = all.filter((s) => s.goal.agent === agent && s.task.agent !== agent);
+    list("Single tasks you gave to others", given.filter(isOpen).map(({ task: t }) => `T${t.id} ${oneLine(t.title, 200)}: ${t.agent}, ${t.status}${said(t)}`));
+    list("Finished for you lately", given.filter((s) => !isOpen(s)).map(({ task: t }) => `T${t.id} ${oneLine(t.title, 200)}: ${t.agent}, ${t.status}${said(t)}`));
+    return lines.join("\n");
   }
 
   private briefOne(goal: Goal, agent: string, goals: number): string {
@@ -555,7 +638,7 @@ export class Goals extends Store {
     this.change((db) => {
       for (const task of this.ready(goal, agent)) {
         // One it hadn't got to yet isn't a failure, if it got something else done
-        const wasMeant = task.status === "doing" || (!finishedSomething && (task.every !== null || (task.due !== null && task.due <= today)));
+        const wasMeant = goal.single === 1 || task.status === "doing" || (!finishedSomething && (task.every !== null || (task.due !== null && task.due <= today)));
         if (!wasMeant || isNew(task)) continue;
         const spoke = said.some((e) => (e.task_id === task.id && e.kind !== "started") || new RegExp(`\\bT${task.id}\\b`).test(e.text));
         const strikes = task.strikes + (spoke ? 1 : 2);
@@ -564,10 +647,10 @@ export class Goals extends Store {
         const last = this.lastSaid(task) ?? this.entries(goalId, ["auto", "note"], 1)[0];
         db.query("UPDATE tasks SET status = 'waiting' WHERE id = ?").run(task.id);
         this.log(db, { goal: goalId, task: task.id, by: "turboclaw", kind: "waiting", text: `${agent} has been woken for this several times and hasn't finished it, so it's stopped trying. Say what to do differently, or drop it.${last ? ` The last thing noted was: ${oneLine(last.text, 300)}` : ""}` });
-        news.push(`${agent === goal.agent ? "I've" : `${name} has`} stopped trying “${task.title}”, for the goal “${goal.title}”, because several tries got nowhere.${last ? ` The last note was: ${oneLine(last.text, 400)}` : ""}\n\nReply with what to do differently, or tell me to drop it.`);
+        news.push(`${agent === goal.agent ? "I've" : `${name} has`} stopped trying “${task.title}”${goal.single ? "" : `, for the goal “${goal.title}”`}, because several tries got nowhere.${last ? ` The last note was: ${oneLine(last.text, 400)}` : ""}\n\nReply with what to do differently, or tell me to drop it.`);
       }
 
-      if (agent !== goal.agent) return;
+      if (agent !== goal.agent || goal.single) return;
       const isOver = goal.due !== null && today > goal.due;
       const strikes = said.length && !isOver ? 0 : goal.strikes + 1;
       db.query("UPDATE goals SET strikes = ? WHERE id = ?").run(strikes, goalId);
@@ -596,7 +679,8 @@ export function goalOfJob(jobId: string | undefined): number | null {
 
 /** After a session that TurboClaw started for a goal: if the agent recorded nothing, say so for the next one. */
 export function noteSession(goals: Goals, goalId: number, agent: string, startedAt: number, result: { success: boolean; output?: string; error?: string }): void {
-  if (result.success && goals.recordedSince(goalId, agent, startedAt)) return;
+  const { status } = goals.goal(goalId);
+  if (status === "done" || status === "dropped" || (result.success && goals.recordedSince(goalId, agent, startedAt))) return;
   const said = result.output?.replace(/\s+/g, " ").trim().slice(0, 600);
   const how = result.success ? "This session ended without recording anything" : `This session failed (${(result.error ?? "unknown error").replace(/\s+/g, " ").slice(0, 200)}), so check what was left half done`;
   goals.note("turboclaw", goalId, `${how}.${said ? ` It said: ${said}` : ""}`, "auto");

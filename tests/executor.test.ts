@@ -353,6 +353,28 @@ describe("executor — executePrompt()", () => {
     expect(await sent("hello", { goals: { briefFor: () => { throw new Error("broken"); } } })).toBe("hello");
   });
 
+  test("tells an agent its role", async () => {
+    const fs = await import("fs");
+    const dir = fs.mkdtempSync("/tmp/executor-role-");
+    const context = async () => {
+      spawnMock.mockImplementationOnce((_cmd, args, options) => {
+        lastSpawnArgs = args;
+        const proc = makeFakeProc();
+        setImmediate(() => proc._triggerExit());
+        return proc;
+      });
+      await executePrompt(dir, "hi", { agentId: "sam" });
+      return lastSpawnArgs[lastSpawnArgs.indexOf("--append-system-prompt") + 1];
+    };
+    try {
+      expect(await context()).not.toContain("Your role");
+      fs.writeFileSync(`${dir}/ROLE.md`, "# Role\nLooks after customers");
+      expect(await context()).toContain("Looks after customers");
+    } finally {
+      fs.rmSync(dir, { recursive: true });
+    }
+  });
+
   test("tells an agent who else there is", async () => {
     const config = makeConfig("opus") as any;
     const context = async () => {

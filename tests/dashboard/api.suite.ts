@@ -622,6 +622,23 @@ describe("goals", () => {
     expect((await state()).goals[0].reviewEvery).toBeNull();
   });
 
+  test("a single task can be given, answered and dropped", async () => {
+    const queued = () => fs.readdirSync(path.join(queueDir, "incoming")).length;
+    expect((await call("POST", "goal-tasks", { agent: "nobody", title: "x" })).status).toBe(404);
+    expect((await call("POST", "goal-tasks", { agent: "sam", title: " " })).status).toBe(400);
+    expect((await call("POST", "goal-tasks", { agent: "sam", title: "Ring the printer", details: "" })).status).toBe(200);
+    expect(queued()).toBe(1);
+    let s = await state();
+    expect(s.goals).toEqual([]);
+    expect(s.tasks).toEqual([{ id: 1, title: "Ring the printer", agent: "sam", from: null, status: "todo", due: null, said: "", link: null }]);
+    goals.waitTask("sam", 1, "What's the number?");
+    s = await state();
+    expect(s.problems[0]).toMatchObject({ title: "Sam is waiting for an answer", why: "Ring the printer: What's the number?", page: "goals" });
+    expect((await call("POST", "goal-tasks/1/answer", { answer: "0113" })).status).toBe(200);
+    expect((await call("DELETE", "goal-tasks/1")).status).toBe(200);
+    expect((await state()).tasks[0].status).toBe("dropped");
+  });
+
   test("one that TurboClaw paused needs attention", async () => {
     const { id } = goals.add("sam", { agent: "sam", title: "Grow" });
     goals.setStatus("person", id, "active");

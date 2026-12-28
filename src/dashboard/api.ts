@@ -15,7 +15,7 @@ import { createAgent } from "../cli/commands/agents";
 import { hashText, isInside, lstatOrNull, writeFileAtomic } from "../lib/files";
 import { GoalError, type GoalStatus } from "../lib/goals";
 import { StoreError } from "../lib/store";
-import { removeWake, wakeAgents } from "../lib/goal-wake";
+import { removeWake, returnResult, wakeAgents } from "../lib/goal-wake";
 import type { Check, RunSummary } from "../lib/history";
 import { createLogger } from "../lib/logger";
 import { testMcpServer } from "../lib/mcp";
@@ -30,7 +30,7 @@ import type * as T from "./types";
 const logger = createLogger("dashboard");
 const DAY = 86_400_000;
 const MAX_TEXT_FILE = 512 * 1024;
-const FILE_NAMES = { instructions: "AGENTS.md", heartbeat: "HEARTBEAT.md" } as const;
+const FILE_NAMES = { instructions: "AGENTS.md", role: "ROLE.md", heartbeat: "HEARTBEAT.md" } as const;
 
 /** Something the person using the dashboard can act on. Its message is shown to them. */
 export class UserError extends Error {
@@ -137,6 +137,8 @@ export class Api {
         ...(typeof body.askFirst === "boolean" && { askFirst: body.askFirst }),
         ...(typeof body.rules === "string" && { rules: body.rules }),
       }));
+      case "POST goal-tasks": return this.addTask(body);
+      case "DELETE goal-tasks/*": return this.dropTask(Number(id));
       case "POST goal-tasks/*/answer": return this.answerTask(Number(id), text(body.answer));
 
       case "POST jobs": return this.saveJob(null, body);
@@ -276,6 +278,8 @@ export class Api {
     });
 
     const goals = this.goals(new Map(tasks.map((t) => [taskId(t.filename), t.task])));
+    const singles = this.singles();
+    for (const t of singles.filter((t) => t.status === "waiting")) problems.push({ id: `goal-task:${t.id}:${hashText(t.said)}`, title: `${nameOf(t.agent)} is waiting for an answer`, why: `${t.title}: ${t.said}`.slice(0, 300), page: "goals", past: true });
     for (const goal of goals.filter((g) => g.stopped !== null)) {
       problems.push({ id: `goal-stopped:${goal.id}:${hashText(goal.stopped!)}:${goal.done}`, title: `The goal “${goal.title}” was paused`, why: `${goal.stopped}.`, page: "goals", about: String(goal.id), past: true });
     }
@@ -311,7 +315,7 @@ export class Api {
         ...config.skill_directories.map((f) => ({ path: unexpandPath(f), kind: "added" as const, missing: !fs.existsSync(f) })),
         { path: "", kind: "builtIn" as const, missing: false },
       ],
-      mcp, jobs, goals,
+      mcp, jobs, goals, tasks: singles,
       recent: entries.filter((e): e is RunSummary => e.kind === "run").slice(0, 8),
       activity: entries[0]?.id ?? "",
       problems: problems.filter((p) => !p.past || !this.seen.includes(p.id)),
@@ -349,6 +353,35 @@ export class Api {
       logger.error("Could not read the goals", error);
       return [];
     }
+  }
+
+  /** Those still open, and those finished in the last week. */
+  private singles(): T.SingleTask[] {
+    const { goals } = this.options;
+    try {
+      return goals.singles(new Date(Date.now() - 7 * DAY).toISOString().slice(0, 10)).map(({ goal, task: t }) => {
+        const last = goals.lastSaid(t);
+        return { id: t.id, title: t.title, agent: t.agent, from: goal.agent === t.agent ? null : goal.agent, status: t.status, due: t.due, said: last?.text ?? "", link: last?.link ?? null };
+      });
+    } catch (error) {
+      logger.error("Could not read the tasks", error);
+      return [];
+    }
+  }
+
+  private async addTask(body: any) {
+    const { goals, queueDir } = this.options;
+    const { config } = await this.config();
+    const agent = text(body.agent);
+    this.agent(config, agent);
+    const task = this.goalChange(() => goals.addSingle("person", agent, { title: text(body.title), details: text(body.details) }));
+    await wakeAgents(goals, task.goal_id, [agent], config, queueDir);
+  }
+
+  private async dropTask(id: number) {
+    const { goals, queueDir } = this.options;
+    this.goalChange(() => goals.dropTask("person", id, "Dropped by your person"));
+    await returnResult(goals, id, (await this.config()).config, queueDir);
   }
 
   private goal(id: number): T.GoalDetail {
@@ -455,7 +488,7 @@ export class Api {
 
   private filePath(workspace: string, file: T.AgentFile): string {
     if (file === "instructions") return instructionsPath(workspace);
-    return path.join(workspace, "HEARTBEAT.md");
+    return path.join(workspace, FILE_NAMES[file]);
   }
 
   private async agentFiles(id: string): Promise<T.AgentFiles> {
@@ -466,7 +499,7 @@ export class Api {
       const content = fs.existsSync(p) ? fs.readFileSync(p, "utf-8") : null;
       return { name: path.basename(p), text: content ?? "", hash: content === null ? "" : hashText(content) };
     };
-    return { instructions: read("instructions"), heartbeat: read("heartbeat") };
+    return { instructions: read("instructions"), role: read("role"), heartbeat: read("heartbeat") };
   }
 
   private async listMemories(query: URLSearchParams): Promise<T.MemoryPage> {
@@ -505,6 +538,7 @@ export class Api {
     const file = (key: T.AgentFile, content: string) => ({ name: FILE_NAMES[key], text: content, hash: "" });
     return {
       instructions: file("instructions", fillTemplate("AGENTS.md", {}) ?? ""),
+      role: file("role", fillTemplate("ROLE.md", {}) ?? ""),
       heartbeat: file("heartbeat", fillTemplate("HEARTBEAT.md", {}) ?? ""),
     };
   }
@@ -514,7 +548,7 @@ export class Api {
     if (!lstatOrNull(dir)) return [dir];
     return [
       Skills.agentSkillsDir(dir), path.join(dir, "ONBOARDING.md"),
-      ...(["instructions", "heartbeat"] as const).map((f) => real(this.filePath(dir, f))),
+      ...(["instructions", "role", "heartbeat"] as const).map((f) => real(this.filePath(dir, f))),
     ];
   }
 
@@ -662,7 +696,7 @@ export class Api {
       name: `${a.name} copy`, about: a.about, provider: a.provider, model: a.model, folder: "",
       memory: a.memory_mode === "isolated" ? "own" : "shared", mcp: a.mcp_servers ?? [], heartbeat: 0, extraFolders: a.extra_folders,
       skills: Skills.agentSkills(a.working_directory, shared).filter((s) => s.state === "link").map((s) => s.name),
-      files: { instructions: files.instructions, heartbeat: files.heartbeat },
+      files: { instructions: files.instructions, role: files.role, heartbeat: files.heartbeat },
     });
   }
 
