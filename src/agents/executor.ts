@@ -91,7 +91,7 @@ function buildSystemContext(agentId?: string, folders: ExtraFolder[] = [], files
     context += ` Your agent ID is: ${agentId}`;
   }
   if (filesDir) {
-    context += `\n\nAttachments people send you are saved in ${filesDir}. Keep other files you download or make there too, unless your instructions give them another place.`;
+    context += `\n\nAttachments people send you are saved in ${filesDir}. Keep other files you download or make there too, unless your instructions give them another place. Name them yyyymmdd-lowercase-filename.ext, such as ${format(new Date(), "yyyyMMdd")}-sales-report.pdf, starting with the date you save them.`;
   }
   if (folders.length > 0) {
     context += "\n\nBesides your working directory, you can use these folders. If one has an AGENTS.md or CLAUDE.md, read it before working there.";

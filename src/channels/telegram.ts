@@ -13,7 +13,7 @@ import { Bot, type Context } from "grammy";
 import type { IncomingMessage, OutgoingMessage } from "../lib/queue";
 import * as queue from "../lib/queue";
 import { createLogger } from "../lib/logger";
-import { ensureFilesDir } from "../lib/files";
+import { ensureFilesDir, storeFile } from "../lib/files";
 import { transcribeAudio, type TranscriptionConfig } from "../lib/transcription";
 import path from "path";
 import os from "os";
@@ -219,14 +219,14 @@ export async function attachmentsDir(agentId?: string, configPath?: string): Pro
 }
 
 /**
- * Download a file from Telegram servers to local disk.
+ * Download a file from Telegram servers to local disk. `name` is what to call
+ * it; the extension comes from Telegram if the name has none.
  * Returns the local file path or null on failure.
  */
 async function downloadTelegramFile(
   bot: Bot,
   fileId: string,
-  messageId: string,
-  type: string,
+  name: string,
   dir: string = FILES_DIR
 ): Promise<string | null> {
   try {
@@ -241,10 +241,6 @@ async function downloadTelegramFile(
       return null;
     }
 
-    const ext = path.extname(file.file_path) || `.${type}`;
-    const filename = `telegram_${messageId}_${Date.now()}${ext}`;
-    const localPath = path.join(dir, filename);
-
     const fileUrl = `https://api.telegram.org/file/bot${bot.token}/${file.file_path}`;
     const response = await fetch(fileUrl);
 
@@ -257,7 +253,8 @@ async function downloadTelegramFile(
     }
 
     const buffer = await response.arrayBuffer();
-    await Bun.write(localPath, buffer);
+    const fullName = path.extname(name) ? name : name + path.extname(file.file_path);
+    const localPath = storeFile(dir, fullName, new Uint8Array(buffer));
     // The folder decides who can get in; its group (such as gog's helper) may read the file
     if (dir !== FILES_DIR) fs.chmodSync(localPath, 0o660);
 
@@ -845,9 +842,8 @@ export async function startTelegramBot(
 
       logger.info("Received photo message", { from: ctx.from.first_name });
 
-      const messageId = `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
       const photo = ctx.message.photo[ctx.message.photo.length - 1];
-      const filePath = await downloadTelegramFile(bot, photo.file_id, messageId, "photo", await attachmentsDir(agentId));
+      const filePath = await downloadTelegramFile(bot, photo.file_id, "photo", await attachmentsDir(agentId));
 
       const message = createTelegramMessage({
         chatId: ctx.chat.id,
@@ -886,12 +882,10 @@ export async function startTelegramBot(
 
       logger.info("Received voice message", { from: ctx.from.first_name });
 
-      const messageId = `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
       const filePath = await downloadTelegramFile(
         bot,
         ctx.message.voice.file_id,
-        messageId,
-        "ogg"
+        "voice.ogg"
       );
 
       let messageText = "[Voice message]";
@@ -946,12 +940,10 @@ export async function startTelegramBot(
 
       logger.info("Received document message", { from: ctx.from.first_name });
 
-      const messageId = `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
       const filePath = await downloadTelegramFile(
         bot,
         ctx.message.document.file_id,
-        messageId,
-        "document",
+        ctx.message.document.file_name || "document",
         await attachmentsDir(agentId)
       );
 

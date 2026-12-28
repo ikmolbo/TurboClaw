@@ -5,6 +5,7 @@
 import fs from "fs";
 import path from "path";
 import { createHash } from "crypto";
+import { format } from "date-fns";
 
 /**
  * Write a file in one step, so a crash never leaves half a file behind.
@@ -42,6 +43,41 @@ export function ensureFilesDir(workspace: string): string | null {
     return fs.statSync(dir).isDirectory() ? dir : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * The name to store a file under: yyyymmdd-lowercase-filename.ext.
+ * A name that already starts with a date like that keeps it.
+ */
+export function storedFileName(name: string, date = new Date()): string {
+  const { name: stem, ext } = path.parse(path.basename(name));
+  let slug = stem
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "") // é becomes e
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-");
+  // Leave room for the date, a number and the extension: names can be 255 bytes long
+  while (Buffer.byteLength(slug) > 200) slug = [...slug].slice(0, -1).join("");
+  slug = slug.replace(/^-+|-+$/g, "") || "file";
+  if (!/^20\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])-/.test(slug)) slug = `${format(date, "yyyyMMdd")}-${slug}`;
+  const suffix = ext.toLowerCase();
+  return slug + (/^\.[a-z0-9]{1,10}$/.test(suffix) ? suffix : "");
+}
+
+/** Store a file under its proper name. Never replaces one: a second gets -2, and so on. Returns its path. */
+export function storeFile(dir: string, name: string, content: Uint8Array): string {
+  const { name: stem, ext } = path.parse(storedFileName(name));
+  for (let n = 1; ; n++) {
+    const p = path.join(dir, `${stem}${n > 1 ? `-${n}` : ""}${ext}`);
+    try {
+      fs.writeFileSync(p, content, { flag: "wx" });
+      return p;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
   }
 }
 
