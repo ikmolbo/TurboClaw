@@ -63,7 +63,7 @@ const isLoginError = (error = "") =>
 type McpResult = { tools: string[]; error: string | null; at: number };
 
 /** An agent's page is /agents/<id>, so these can't be ids: they're the dashboard's other pages. */
-const PAGE_NAMES = new Set(["activity", "agent", "api", "jobs", "mcp", "new", "settings", "skills"]);
+const PAGE_NAMES = new Set(["activity", "agent", "api", "jobs", "mcp", "memory", "new", "settings", "skills"]);
 
 export class Api {
   private versions: Versions;
@@ -101,6 +101,10 @@ export class Api {
       case "PUT agents/*/bot": return this.connectBot(id, text(body.token).trim());
       case "DELETE agents/*/bot": return this.disconnectBot(id);
       case "POST agents/*/test-message": return this.testMessage(id);
+
+      case "GET memory": return this.memory(query.get("agent"));
+      case "GET memory-log": return this.memoryLog(query.get("agent"), query.get("path") ?? "");
+      case "PUT memory": return this.saveSharedMemory(body);
 
       case "GET skills/*": return this.skillFiles(id, query.get("folder") ?? undefined);
       case "POST skills": return this.createSkill(body);
@@ -206,6 +210,7 @@ export class Api {
       };
     });
     const nameOf = (id: string) => config.agents[id]?.name ?? id;
+    const sharedMemory = path.join(config.workspace.path, "shared");
 
     const { tasks, broken } = await this.tasks();
     for (const file of broken) problems.push({ id: `task:${file}`, title: `The job file ${path.basename(file)} can’t be read`, why: "It won’t run until the file is fixed or deleted.", page: "jobs", past: false });
@@ -271,6 +276,7 @@ export class Api {
         { path: "", kind: "builtIn" as const, missing: false },
       ],
       mcp, jobs,
+      sharedMemory: fs.existsSync(sharedMemory) ? { folder: unexpandPath(lstatOrNull(sharedMemory)?.isSymbolicLink() ? real(sharedMemory) : sharedMemory), usedBy: agents.filter((a) => a.memory === "shared").map((a) => a.id) } : null,
       recent: entries.filter((e): e is RunSummary => e.kind === "run").slice(0, 8),
       activity: entries[0]?.id ?? "",
       problems: problems.filter((p) => !p.past || !this.seen.includes(p.id)),
@@ -366,6 +372,48 @@ export class Api {
       return { name: path.basename(p), text: content ?? "", hash: content === null ? "" : hashText(content) };
     };
     return { instructions: read("instructions"), heartbeat: read("heartbeat"), memories: read("memories") };
+  }
+
+  /** An agent's memory folder, or the shared one when there's no agent. */
+  private async memoryDir(id: string | null): Promise<string> {
+    const { config } = await this.config();
+    return id ? path.join(this.agent(config, id).working_directory, "memory") : path.join(config.workspace.path, "shared");
+  }
+
+  /** Daily logs, newest first. Old ones may have been moved to the archive. */
+  private memoryLogs(dir: string): string[] {
+    const list = (sub: string) => {
+      const folder = path.join(dir, sub);
+      if (!fs.existsSync(folder)) return [];
+      return fs.readdirSync(folder, { withFileTypes: true }).filter((f) => f.isFile() && f.name.endsWith(".md")).map((f) => `${sub}/${f.name}`);
+    };
+    return [...list("daily"), ...list("archive")].sort((a, b) => path.basename(b).localeCompare(path.basename(a)));
+  }
+
+  private async memory(id: string | null): Promise<T.Memory> {
+    const dir = await this.memoryDir(id);
+    const p = path.join(dir, FILE_NAMES.memories);
+    const content = fs.existsSync(p) ? fs.readFileSync(p, "utf-8") : null;
+    return { file: { name: FILE_NAMES.memories, text: content ?? "", hash: content === null ? "" : hashText(content) }, logs: this.memoryLogs(dir) };
+  }
+
+  private async memoryLog(id: string | null, log: string): Promise<{ text: string }> {
+    const dir = await this.memoryDir(id);
+    // Only what the list offers, so a path can't lead anywhere else
+    if (!this.memoryLogs(dir).includes(log)) throw notFound("That log");
+    return { text: fs.readFileSync(path.join(dir, log), "utf-8") };
+  }
+
+  private async saveSharedMemory(body: any): Promise<T.Saved> {
+    const dir = await this.memoryDir(null);
+    if (!fs.existsSync(dir)) throw notFound("The shared memory");
+    const p = real(path.join(dir, FILE_NAMES.memories));
+    const { undo } = await this.versions.change("Edited the shared memory", { edits: [p] }, () => {
+      const current = fs.existsSync(p) ? hashText(fs.readFileSync(p)) : "";
+      if (current !== text(body.hash)) throw new UserError("MEMORY.md changed while you were editing it. Copy your changes, then reload the page.", 409);
+      writeFileAtomic(p, text(body.text));
+    });
+    return { undo };
   }
 
   private newAgentFiles(): T.AgentFiles {

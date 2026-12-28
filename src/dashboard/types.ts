@@ -16,6 +16,8 @@ export interface State {
   folders: { path: string; kind: "default" | "added" | "builtIn"; missing: boolean }[];
   mcp: Mcp[];
   jobs: Job[];
+  /** null until an agent has used it. */
+  sharedMemory: { folder: string; usedBy: string[] } | null;
   recent: RunSummary[];
   /** Changes whenever something new is added to the activity record. */
   activity: string;
@@ -61,6 +63,13 @@ export interface TextFile {
   hash: string;
 }
 export type AgentFiles = Record<AgentFile, TextFile>;
+
+export interface Memory {
+  /** MEMORY.md, the long-term memory. */
+  file: TextFile;
+  /** Daily logs, newest first, such as "daily/2026-12-28.md" or "archive/2026-11-02.md". */
+  logs: string[];
+}
 
 export interface AgentInput {
   name: string;
