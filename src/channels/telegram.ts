@@ -443,6 +443,9 @@ export class TelegramStreamer {
     this.toolLines.push(formatToolStatus(name, input));
     this.toolsDirty = true;
 
+    // Nobody to show it to. finalize() reports this
+    if (!this.bot) return;
+
     // Flush immediately so the user sees each tool call right away
     this.flush().catch((err) => {
       logger.error("TelegramStreamer flush error", err);
@@ -487,6 +490,8 @@ export class TelegramStreamer {
    *  2. Delete the streaming message (if one was sent).
    *  3. Send the full final output (split into chunks), with Markdown parse mode,
    *     falling back to plain text if Markdown parsing fails.
+   *
+   * Throws if the output can't be sent, so callers must catch it.
    */
   async finalize(fullOutput: string): Promise<void> {
     // Stop the throttle timer
@@ -513,6 +518,8 @@ export class TelegramStreamer {
       logger.warn("finalize called with empty output — skipping send", { chatId: this.chatId });
       return;
     }
+
+    if (!this.bot) throw new Error("its Telegram bot isn’t connected");
 
     const chunks = formatTelegramResponse(fullOutput);
     for (let i = 0; i < chunks.length; i++) {

@@ -8,7 +8,7 @@ import path from "path";
 
 const HOME = process.env.TURBOCLAW_TEST_HOME!;
 // These tests delete ~/.turboclaw. Never let them near a real one.
-if (!HOME || os.homedir() !== HOME) throw new Error("Run api.test.ts instead: it gives these tests a home folder of their own");
+if (!HOME || os.homedir() !== HOME) throw new Error("Run suites.test.ts instead: it gives these tests a home folder of their own");
 const base = path.join(HOME, ".turboclaw");
 const configPath = path.join(base, "config.yaml");
 const tasksDir = path.join(base, "tasks");

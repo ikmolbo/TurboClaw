@@ -5,6 +5,7 @@
  * Uses the `croner` library instead of the custom cron parser.
  */
 
+import { stripVTControlCharacters } from "util";
 import { z } from "zod";
 import { Cron } from "croner";
 import * as YAML from "yaml";
@@ -228,7 +229,7 @@ export async function runCondition(
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  const output = (stderr.trim() || stdout.trim()).slice(-2000);
+  const output = stripVTControlCharacters(stderr.trim() || stdout.trim()).slice(-2000);
   if (exitCode === 0) return { result: "pass", output: stdout.trim().slice(-2000) };
   if (exitCode === 1) return { result: "quiet", output };
   return { result: "broken", output: output || (proc.signalCode ? "It took too long and was stopped" : `It ended with code ${exitCode}`) };

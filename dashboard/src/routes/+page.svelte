@@ -12,7 +12,7 @@
 
 	const s = $derived(live.state!);
 	let run = $state('');
-	const next = $derived(s.jobs.filter((j) => j.next).sort((a, b) => a.next! - b.next!).slice(0, 6));
+	const next = $derived((s.power.paused ? [] : s.jobs).filter((j) => j.next).sort((a, b) => a.next! - b.next!).slice(0, 6));
 	const link = (p: Problem) => (p.page === 'agent' && p.about ? resolve('/agent/[id]', { id: p.about }) : p.page === 'agent' ? resolve('/agent') : p.page === 'jobs' ? resolve('/jobs') : p.page === 'mcp' ? resolve('/mcp') : p.page === 'skills' ? resolve('/skills') : resolve('/settings'));
 	const seen = (p: Problem) => api('POST', 'seen', { id: p.id }).then(refresh, showError);
 </script>
@@ -84,7 +84,7 @@
 					{#each next as job (job.id)}
 						<li class="flex items-center gap-4 py-3"><span class="min-w-0 flex-1">{job.name}<span class="text-muted-foreground block">{agentName(job.agent)}</span></span><span class="text-muted-foreground shrink-0">{moment(job.next!)}</span></li>
 					{:else}
-						<li class="text-muted-foreground py-3">No jobs are scheduled.</li>
+						<li class="text-muted-foreground py-3">{s.power.paused ? 'Nothing runs while TurboClaw is stopped.' : 'No jobs are scheduled.'}</li>
 					{/each}
 				</ul>
 			</Card.Content>

@@ -89,7 +89,7 @@
 					{#if job.running}<p>Working now</p>
 					{:else if job.last?.run}<p><button class="underline-offset-4 hover:underline" onclick={() => (run = job.last!.run!)}>Last: {moment(job.last.at)}</button> {#if job.last.result === 'failed'}<Badge variant="destructive">Failed</Badge>{/if}</p>
 					{:else}<p>Last: {job.last ? `${moment(job.last.at)}, ${results[job.last.result].toLowerCase()}` : 'never'}</p>{/if}
-					<p>{job.enabled ? (job.next ? `Next: ${moment(job.next)}` : 'Never runs') : 'Paused'}</p>
+					<p>{!job.enabled ? 'Paused' : s.power.paused ? 'TurboClaw is stopped' : (job.next ? `Next: ${moment(job.next)}` : 'Never runs')}</p>
 				</div>
 				<div class="flex gap-2">
 					<Button variant="outline" size="sm" disabled={job.running || s.power.paused} onclick={() => runNow(job)}>Run now</Button>
@@ -126,6 +126,7 @@
 				<Field.Field>
 					<Field.FieldLabel for="job-reply">Send the answer to</Field.FieldLabel>
 					<Pick id="job-reply" bind:value={() => draft.replyTo || 'none', (v) => (draft.replyTo = v === 'none' ? '' : v)} options={[{ value: 'none', label: 'Nobody, just keep it in Activity' }, ...[...new Set([...s.settings.users.map(String), draft.replyTo])].filter(Boolean).map((u) => ({ value: u, label: `Telegram user ${u}` }))]} />
+					{#if draft.replyTo && !s.agents.find((a) => a.id === draft.agent)?.bot}<Field.FieldDescription class="text-destructive">{agentName(draft.agent)} has no Telegram bot, so this can’t be sent.</Field.FieldDescription>{/if}
 				</Field.Field>
 			{/if}
 			<Field.Field>

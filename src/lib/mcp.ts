@@ -2,6 +2,7 @@
  * MCP servers: which ones each agent gets, and checking that one works.
  */
 
+import { stripVTControlCharacters } from "util";
 import os from "os";
 import path from "path";
 import type { Config, McpServerConfig } from "../config";
@@ -82,7 +83,9 @@ export async function testMcpServer(server: McpServerConfig, env: Record<string,
     const reason = error instanceof Error ? error.message : String(error);
     if (/ENOENT|not found in \$PATH/i.test(reason)) throw new Error(`The command ${server.command} isn’t installed`);
     if (/\b40[13]\b|unauthori[sz]ed/i.test(reason)) throw new Error("It refused the sign-in. Check its key");
-    const last = stderr.trim().split("\n").at(-1);
+    const lines = stripVTControlCharacters(stderr).split("\n").map((l) => l.trim()).filter(Boolean);
+    // The line that says what happened, which often has a stack trace after it
+    const last = lines.find((l) => /^(\w*error|fatal)\b.*:/i.test(l)) ?? lines.at(-1);
     throw new Error(last && /closed/i.test(reason) ? `It stopped straight away: ${last}` : reason);
   } finally {
     clearTimeout(timer);

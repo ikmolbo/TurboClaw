@@ -21,7 +21,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 
 	/** `agent` is missing for a new one. */
-	let { agent, files, reload }: { agent?: Agent; files: AgentFiles; reload: () => void } = $props();
+	let { agent, files, reload, tab = $bindable('basics'), file = $bindable('instructions') }: { agent?: Agent; files: AgentFiles; reload: () => void; tab?: string; file?: AgentFile } = $props();
 	const s = $derived(live.state!);
 	const now = $derived(s.agents.find((a) => a.id === agent?.id));
 
@@ -41,7 +41,6 @@
 	let disconnecting = $state(false);
 	let choosing = $state(false);
 	let folderToo = $state(false);
-	let file = $state<AgentFile>('instructions');
 	const plain = (d: typeof draft) => JSON.stringify({ ...d, skills: [...d.skills].sort(), mcp: [...d.mcp].sort() });
 	const original = plain(start as typeof draft);
 	let done = $state(false);
@@ -114,7 +113,7 @@
 		<Button disabled={(agent && !changed) || !draft.name.trim() || saving} onclick={save}>{agent ? 'Save changes' : 'Create agent'}</Button>
 	{/snippet}
 
-	<Tabs.Root value="basics" class="gap-6">
+	<Tabs.Root bind:value={tab} class="gap-6">
 		<div class="overflow-x-auto">
 			<Tabs.List>
 				<Tabs.Trigger value="basics">Basics</Tabs.Trigger>

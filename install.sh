@@ -40,6 +40,12 @@ echo "📦 Installing dependencies..."
 cd "$SCRIPT_DIR"
 bun install
 
+# Build the dashboard's pages. TurboClaw works without them, so carry on if this fails
+echo "🖥️  Building the dashboard..."
+if ! (cd dashboard && bun install && bun run build) > /dev/null 2>&1; then
+    echo "⚠️  Couldn't build the dashboard. To see why: cd dashboard && bun install && bun run build"
+fi
+
 # Make bin executable
 echo "🔧 Setting up executable..."
 chmod +x "$SCRIPT_DIR/bin/turboclaw"

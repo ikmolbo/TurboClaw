@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "util";
 import { spawn } from "child_process";
 import { createLogger } from "../lib/logger";
 import { join } from "path";
@@ -237,7 +238,7 @@ export async function executePrompt(
         });
         resolve({
           success: false,
-          error: errorOutput || "Claude execution failed",
+          error: stripVTControlCharacters(errorOutput) || "Claude execution failed",
           output: output.trim(),
           exitCode: code,
         });
@@ -387,7 +388,7 @@ export function executePromptStreaming(
     } else {
       callbacks.onComplete({
         success: false,
-        error: errorOutput || "Claude execution failed",
+        error: stripVTControlCharacters(errorOutput) || "Claude execution failed",
         output: output.trim(),
         exitCode: code,
         usage,

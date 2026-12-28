@@ -60,6 +60,15 @@ providers:
 #   provider: mistral
 #   model: voxtral-mini-latest    # or whisper-1, whisper-large-v3, etc.
 #   retain_audio: false           # delete audio file after transcription
+
+# ── Dashboard ────────────────────────────────────────────────────────────────
+# See and manage everything in a browser, at http://localhost:4280/agents.
+# It has no login: see the README before letting other devices open it.
+# dashboard:
+#   enabled: true
+
+# Time zone for job schedules (default: UTC)
+# timezone: Europe/London
 `;
 }
 

@@ -172,6 +172,19 @@ export function failureMessage(error?: string): string {
 // MESSAGE HANDLER
 // ============================================================================
 
+/**
+ * Send an agent's reply. Telegram being unreachable, or the agent having no bot,
+ * must never stop the daemon: it returns what went wrong instead, if anything.
+ */
+async function deliver(streamer: InstanceType<typeof TelegramStreamer> | null, output: string): Promise<string | undefined> {
+  try {
+    await streamer?.finalize(output);
+  } catch (err) {
+    logger.error("Could not send the reply", err);
+    return `The answer couldn’t be sent: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
 /** What started a run, for the activity record. */
 function runSource(message: IncomingMessage): Run["source"] {
   if (message.sender === "heartbeat") return "heartbeat";
@@ -257,7 +270,7 @@ export async function handleMessage(
   if (message.sender === "heartbeat") {
     const result = await executePrompt(workingDirectory, message.message, execOptions);
     const output = result.output || "";
-    run?.end({ status: result.success ? "ok" : "failed", reply: output, error: result.error });
+    let undelivered: string | undefined;
     // Strip ANSI escape codes and check if output is just HEARTBEAT_OK
     const cleaned = output.replace(/\x1B\[[0-9;]*[a-zA-Z]/g, "").trim();
     if (cleaned === "HEARTBEAT_OK") {
@@ -265,10 +278,11 @@ export async function handleMessage(
     } else if (message.channel === "telegram") {
       const chatId = parseInt(message.senderId as string);
       const streamer = new TelegramStreamer(options?.bot ?? null, chatId, agentId, sessionId);
-      await streamer.finalize(output);
+      undelivered = await deliver(streamer, output);
     } else {
       logger.info("Heartbeat response (no telegram channel)", { agentId, output: output.substring(0, 100) });
     }
+    run?.end({ status: result.success && !undelivered ? "ok" : "failed", reply: output, error: result.error || undelivered });
     return;
   }
 
@@ -305,7 +319,7 @@ export async function handleMessage(
             run?.end({ status: "stopped", reply: result.output, usage: result.usage });
             logger.info("Execution interrupted", { agentId });
             if (streamer) {
-              await streamer.finalize("");
+              await deliver(streamer, "");
               const chatId = parseInt(message.senderId as string);
               try {
                 await options?.bot?.api.sendMessage(chatId, "Interrupted.");
@@ -317,33 +331,25 @@ export async function handleMessage(
             return;
           }
 
-          run?.end({
-            status: result.success ? "ok" : "failed",
-            reply: result.output,
-            // Claude often explains a failure in its output and leaves stderr empty
-            error: result.success ? undefined : (result.error !== "Claude execution failed" && result.error) || result.output || result.error,
-            usage: result.usage,
-          });
           if (!result.success) {
             logger.error("Claude execution failed", { agentId, exitCode: result.exitCode, error: result.error });
           }
           const output = result.output || (result.success ? "" : failureMessage(result.error));
-          if (streamer) {
-            await streamer.finalize(output);
-          }
+          const undelivered = await deliver(streamer, output);
+          run?.end({
+            status: result.success && !undelivered ? "ok" : "failed",
+            reply: result.output,
+            // Claude often explains a failure in its output and leaves stderr empty
+            error: result.success ? undelivered : (result.error !== "Claude execution failed" && result.error) || result.output || result.error,
+            usage: result.usage,
+          });
           resolve();
         },
         onError: async (error: Error) => {
           options?.activeExecutions?.delete(agentId);
           run?.end({ status: "failed", error: error.message });
           logger.error("Executor error", error);
-          if (streamer) {
-            try {
-              await streamer.finalize(failureMessage(error.message));
-            } catch (err) {
-              logger.warn("Failed to send error reply", { err });
-            }
-          }
+          await deliver(streamer, failureMessage(error.message));
           resolve();
         },
       },
@@ -448,15 +454,22 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
 
     const activeExecutions = new Map<string, { handle: StreamingHandle; sessionId: string }>();
     const interruptedAgents = new Set<string>();
+    const busyAgents = new Set<string>();
     let running = true;
 
     /** Stop what agents are doing, and wait a moment for them to say so. */
     const interruptAll = async () => {
-      for (const [agentId, { handle }] of activeExecutions) {
-        interruptedAgents.add(agentId);
-        handle.cancel();
+      const told = new Set<StreamingHandle>();
+      // An agent can be busy a moment before it can be interrupted, so keep looking
+      for (let i = 0; i < 50 && busyAgents.size > 0; i++) {
+        for (const [agentId, { handle }] of activeExecutions) {
+          if (told.has(handle)) continue;
+          told.add(handle);
+          interruptedAgents.add(agentId);
+          handle.cancel();
+        }
+        await Bun.sleep(100);
       }
-      for (let i = 0; i < 50 && activeExecutions.size > 0; i++) await Bun.sleep(100);
     };
 
     const power = {
@@ -513,7 +526,6 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
     process.on("SIGINT", shutdown);
 
     // Main polling loop
-    const busyAgents = new Set<string>();
     let lastSchedulerRun = 0;
     let lastConfigReload = Date.now();
     const SCHEDULER_INTERVAL_MS = 30 * 1000; // 30 seconds

@@ -18,6 +18,7 @@ TurboClaw runs multiple Claude Code agents simultaneously, each with their own T
 ## Features
 
 - **Multiple agents** — Each agent has its own bot token, working directory, and identity
+- **Web dashboard** — See and manage agents, skills, jobs, activity and settings in a browser
 - **Telegram integration** — Direct chat with each agent; whitelist-based auth (no pairing)
 - **Streaming responses** — Live updates as Claude generates, with typing indicator
 - **Media support** — Voice messages (with transcription), photos, and documents
@@ -25,7 +26,9 @@ TurboClaw runs multiple Claude Code agents simultaneously, each with their own T
 - **Task scheduler** — Built-in cron system; no system cron needed
 - **Heartbeats** — Agents check in proactively on a configurable interval
 - **Memory system** — Persistent memory with daily logs and consolidation (shared or isolated)
-- **Skills system** — Modular capabilities installed into each agent's workspace
+- **Skills system** — One shared copy of each skill, linked into the agents that use it
+- **MCP servers** — Choose which extra tools each agent gets
+- **Activity history** — A record of every run: request, steps, reply and tokens used
 - **Crash protection** — CrashGuard prevents runaway restart loops
 
 ## How it works
@@ -44,7 +47,7 @@ cd TurboClaw
 ./install.sh
 ```
 
-`install.sh` installs Bun if it's missing, runs `bun install`, links the `turboclaw` command globally, and launches the setup wizard immediately. That's all you need.
+`install.sh` installs Bun if it's missing, runs `bun install`, builds the [dashboard](#dashboard)'s pages, links the `turboclaw` command globally, and launches the setup wizard immediately. That's all you need.
 
 > **Note:** After install, open a **new terminal** for the `turboclaw` command to be available. If it still isn't found, run `source ~/.zshrc` (or `~/.bash_profile`) to reload your PATH.
 
@@ -60,6 +63,7 @@ This removes the global `turboclaw` command. Your config and data in `~/.turbocl
 
 ```bash
 bun install
+(cd dashboard && bun install && bun run build)   # only needed for the dashboard
 bun link
 turboclaw setup
 ```
@@ -92,9 +96,11 @@ workspace:
 #   GH_TOKEN: ""                     # GitHub personal access token
 
 providers:
-  anthropic:
-    # api_key: sk-ant-...       # or use ANTHROPIC_API_KEY env var
-    # base_url: https://...     # optional custom endpoint
+  anthropic: {}                 # uses your Claude Code sign-in, or ANTHROPIC_API_KEY
+  # To set a key or address here instead:
+  # anthropic:
+  #   api_key: sk-ant-...
+  #   base_url: https://...
 
 agents:
   coder:
@@ -102,7 +108,9 @@ agents:
     provider: anthropic
     model: sonnet               # opus, sonnet, haiku, or full model ID
     working_directory: ~/.turboclaw/workspaces/coder
-    heartbeat_interval: 10800   # seconds (3 hours), or false to disable
+    heartbeat:
+      interval: 10800           # seconds (3 hours), or false to disable
+      telegram_chat_id: 123456789  # who gets the heartbeat replies
     memory_mode: isolated       # shared or isolated
     telegram:
       bot_token: "123456:ABC..."
@@ -113,6 +121,13 @@ agents:
 #   provider: openai            # must match a key in providers above
 #   model: whisper-1
 #   retain_audio: false
+
+# timezone: Europe/London       # time zone for job schedules (default: UTC)
+# history_days: 90              # how long activity is kept
+# default_model: sonnet         # model picked for new agents in the dashboard
+
+# dashboard:
+#   enabled: true               # http://localhost:4280/agents
 ```
 
 See `examples/config.yaml` for the full documented example.
@@ -145,6 +160,55 @@ To detach without stopping the daemon: press **Ctrl-B**, then **d**.
 
 The daemon polls the queue every second, runs the scheduler every 30 seconds, and fires heartbeats on each agent's configured interval.
 
+## Dashboard
+
+A web page for seeing and managing everything: what each agent is doing, what it has done, what needs attention, and all the settings.
+
+![The dashboard's home page](./docs/dashboard.png)
+
+Turn it on in `~/.turboclaw/config.yaml`, then restart TurboClaw:
+
+```yaml
+dashboard:
+  enabled: true
+```
+
+Then open <http://localhost:4280/agents>. `install.sh` builds the pages. If you update TurboClaw by hand, build them again:
+
+```bash
+cd dashboard && bun install && bun run build
+```
+
+| Page | What you can do |
+|---|---|
+| Home | See problems, what each agent is doing, and which jobs run next |
+| Activity | Look through every run and check: the request, each step, the reply and the tokens used |
+| Jobs | Add, edit, pause, test and run scheduled jobs |
+| Agents | Create, edit, duplicate and delete agents: model, bot, skills, MCP servers, instructions and memories |
+| Skills | Edit skills in one place, add skill folders, and share copies that sit in agents' own folders |
+| MCP servers | Add servers, test them, and choose which agents use them |
+| Settings | Set defaults, keys, voice messages and who can message your bots, edit the settings file, and undo changes |
+
+**Stop, Start and Restart** are at the bottom of the menu. *Stop* interrupts agents and turns off bots and jobs, but the dashboard keeps running so you can press *Start*. TurboClaw stays stopped until then, even after a reboot. `turboclaw stop` ends the whole program, dashboard included.
+
+**Undo.** Changes are recorded in `~/.turboclaw/versions` first, so they can be undone from Settings → Changes until the same files change again. Keys and bot tokens are the exception: they aren't recorded, and the dashboard only ever shows their last few characters.
+
+### Opening it from another device
+
+> **Warning:** The dashboard has no login. Anyone who can open it controls your agents, and can run commands on the machine. Keep it on a private network, such as [Tailscale](https://tailscale.com), or behind a proxy that asks for a login. Never put it on the open internet.
+
+By default only the machine itself can open it. To allow more, set the address to listen on and the names it may be opened by:
+
+```yaml
+dashboard:
+  enabled: true
+  port: 4280
+  host: 100.64.0.1                 # this machine's private address, for example on Tailscale
+  allowed_hosts: [100.64.0.1, pi.example.com]
+```
+
+It is always served under `/agents`, so a reverse proxy should pass that path on unchanged.
+
 ## Managing Agents
 
 ```bash
@@ -154,7 +218,9 @@ turboclaw agents show <id>         # Show agent details
 turboclaw agents remove <id>       # Remove agent
 ```
 
-The `add` wizard prompts for name, provider, model, memory mode, Telegram bot token, and skills. It then writes the config, scaffolds the working directory with default templates (`AGENTS.md`, `HEARTBEAT.md`, `LEARNINGS.md`, `ONBOARDING.md`), installs bundled skills, and sets up the memory directory.
+The `add` wizard prompts for name, provider, model, memory mode, Telegram bot token, and skills. It then writes the config, scaffolds the working directory with default templates (`AGENTS.md`, `HEARTBEAT.md`, `LEARNINGS.md`, `ONBOARDING.md`), links the skills you chose, and sets up the memory directory.
+
+An agent's standing instructions are in `AGENTS.md` in its working directory. Claude Code only reads that file if there is no `CLAUDE.md` there or in a folder above it, and needs version 2.1.277 or later. Agents made by earlier versions of TurboClaw have a `CLAUDE.md`, which keeps working. To switch one over, rename the file, and don't keep both.
 
 ## Memory
 
@@ -184,7 +250,7 @@ turboclaw schedule enable <name>    # Re-enable a disabled task
 turboclaw schedule disable <name>   # Temporarily disable
 ```
 
-Tasks are YAML files in `~/.turboclaw/tasks/`. The daemon runs them without system cron. Standard cron expressions (minute-precision) are supported.
+Tasks are YAML files in `~/.turboclaw/tasks/`. The daemon runs them without system cron. Standard cron expressions (minute-precision) are supported, in the time zone set by `timezone` (UTC unless you change it).
 
 Example task file:
 
@@ -200,7 +266,15 @@ enabled: true
 
 ### Conditional tasks
 
-Add a `condition` shell command to the action block. The daemon runs it first — if it exits non-zero the task is silently skipped, no agent is invoked. This avoids redundant LLM calls when the work isn't needed yet (e.g. no new data, market is closed, a flag file is absent).
+Add a `condition` shell command to the action block. The daemon runs it first, and its exit code decides what happens:
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Run the task |
+| `1` | Nothing to do. Skip it quietly |
+| Anything else | The check itself is broken. Skip the task and show the problem in the dashboard |
+
+This avoids redundant LLM calls when the work isn't needed yet (e.g. no new data, market is closed, a flag file is absent).
 
 ```yaml
 name: process-new-data
@@ -213,7 +287,7 @@ action:
 enabled: true
 ```
 
-The condition is any shell one-liner: file checks, HTTP pings, exit-code from a script — anything that returns 0 to proceed or non-zero to skip.
+The condition is any shell one-liner: file checks, HTTP pings, a script. In your own scripts, keep exit code 1 for "nothing to do", so a real failure stands out. The dashboard's Test button sets `DRY_RUN=1`, so a check that changes something can leave it alone while being tested.
 
 ## Sending Messages and Resetting Context
 
@@ -249,13 +323,39 @@ Compatible with OpenAI, Groq, Mistral (Voxtral), and any OpenAI-compatible trans
 
 ## Skills
 
-Skills are Claude Code skill files installed into each agent's `.claude/skills/` directory. Bundled skills:
+Skills are Claude Code skill files. Keep yours in `~/.turboclaw/skills`, or in any folder listed under `skill_directories`. An agent uses a skill through a link in its own `.claude/skills/` directory, so there is one copy of each, and an edit reaches every agent that uses it. If two folders have a skill with the same name, only one can be used; the dashboard shows which.
+
+Bundled skills, which every new agent gets:
 
 - `turboclaw-memory` — Daily logging, consolidation, and recall. Supports both shared and isolated memory modes.
 - `turboclaw-send-user-message` — Send a message back to the user via Telegram
 - `turboclaw-schedule` — View and manage scheduled tasks from within a conversation
 
 See `skills/README.md` for adding custom skills.
+
+## MCP Servers
+
+[MCP servers](https://modelcontextprotocol.io) give agents extra tools. List them once, then name the ones each agent should have:
+
+```yaml
+mcp_servers:
+  calendar:
+    about: Meetings and free times
+    command: npx                    # a program on this machine...
+    args: [-y, some-calendar-server]
+    env:
+      CALENDAR_KEY: "..."
+  accounts:
+    url: https://example.com/mcp    # ...or a web address
+    headers:
+      Authorization: "Bearer ..."
+
+agents:
+  coder:
+    mcp_servers: [calendar]
+```
+
+An agent with an `mcp_servers` list gets those servers and no others. Without one, it gets whatever Claude Code is already set up with.
 
 ## Crash Protection
 
@@ -272,7 +372,14 @@ turboclaw start
 bun test              # Run all tests
 bun test --watch      # Watch mode
 bun test tests/foo.test.ts  # Single file
+
+cd dashboard
+bun run check         # Type-check the pages
+bun run build         # Build them into dashboard/build, which the daemon serves
+bun run dev           # Work on them live, using the TurboClaw running on this machine
 ```
+
+`AGENTS.md` has notes for anyone, or any agent, working on the code.
 
 ## Project Structure
 
@@ -281,18 +388,32 @@ src/
   cli/
     index.ts                 # Arg parsing and command dispatch
     commands/                # start, stop, status, agents, schedule, send, reset-context, setup
-  config/index.ts            # Config loader and Zod schema
+  config/
+    index.ts                 # Config loader and Zod schema
+    edit.ts                  # Changes config.yaml, keeping its comments
   daemon/index.ts            # Foreground daemon, queue polling, scheduler loop
   agents/executor.ts         # Claude Code executor with streaming callbacks
-  channels/telegram.ts       # Bot listener, TelegramStreamer, whitelist auth
+  channels/
+    telegram.ts              # Bot listener, TelegramStreamer, whitelist auth
+    bots.ts                  # Starts and stops bots as settings change
+  dashboard/
+    server.ts                # Web server for the pages and their API
+    api.ts                   # Everything the pages can ask for or change
+    types.ts                 # Types shared with the pages
+    secrets.ts               # Hides saved keys
   scheduler/index.ts         # Cron scheduler
   lib/
     queue.ts                 # File-based message queue
     logger.ts                # Structured logger with colored symbols
     crash-guard.ts           # Crash loop detection
     transcription.ts         # OpenAI-compatible audio transcription client
+    skills.ts                # Finding, linking and sharing skills
+    mcp.ts                   # Gives agents their MCP servers, and tests them
+    history.ts               # Record of every run and check
+    versions.ts              # Previous versions, for undo
     templates.ts             # Agent workspace scaffolding and memory setup
-tests/                       # bun:test test suite (527 tests)
+dashboard/                   # The dashboard's pages (SvelteKit)
+tests/                       # bun:test test suite
 examples/config.yaml         # Documented configuration example
 skills/                      # Bundled skill files
 templates/                   # Agent workspace template files

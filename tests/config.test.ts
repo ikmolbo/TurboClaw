@@ -1104,3 +1104,23 @@ describe("Configuration System", () => {
     });
   });
 });
+
+describe("examples/config.yaml", () => {
+  const text = Bun.file(new URL("../examples/config.yaml", import.meta.url)).text();
+
+  test("loads as it is", async () => {
+    const { parseConfig } = await import("../src/config/index");
+    expect(parseConfig(await text, ".yaml").providers).toEqual({ anthropic: {} });
+  });
+
+  test("loads with the optional parts turned on", async () => {
+    const { parseConfig } = await import("../src/config/index");
+    const start = (await text).indexOf("# Time zone for job schedules");
+    expect(start).toBeGreaterThan(0);
+    const on = (await text).slice(start).replace(/^# (?=(timezone|history_days|default_model|dashboard|mcp_servers): ?|(timezone|history_days|default_model|dashboard|mcp_servers):|  )/gm, "");
+    const config = parseConfig((await text).slice(0, start) + on, ".yaml");
+    expect(config.dashboard?.port).toBe(4280);
+    expect(config.mcp_servers.calendar?.command).toBe("npx");
+    expect(config.timezone).toBe("Europe/London");
+  });
+});

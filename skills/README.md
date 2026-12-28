@@ -29,23 +29,6 @@ View and manage scheduled tasks from within an agent. Allows agents to:
 
 See: [turboclaw-schedule/SKILL.md](./turboclaw-schedule/SKILL.md)
 
-### turboclaw-skill-creator
-Create new Claude Code skills with proper structure and documentation. Helps agents:
-- Generate well-formatted SKILL.md files
-- Follow skill best practices
-- Create skills that integrate with TurboClaw
-- Understand skill naming conventions
-
-See: [turboclaw-skill-creator/SKILL.md](./turboclaw-skill-creator/SKILL.md)
-
-### turboclaw-imagegen
-Generate images using AI image generation services. Allows agents to:
-- Create images from text descriptions
-- Generate visuals for users
-- Support various image generation backends
-
-See: [turboclaw-imagegen/SKILL.md](./turboclaw-imagegen/SKILL.md)
-
 ## Why These Are Bundled
 
 These skills are tightly coupled to TurboClaw's core functionality:
@@ -61,16 +44,16 @@ By bundling them, we ensure:
 
 ## Adding More Skills
 
-Additional skills should be placed in your **workspace skills path**, configured in `config.yaml`:
+Put your own skills in `~/.turboclaw/skills`, one folder each with a `SKILL.md` inside. To use other folders as well, list them in `config.yaml`, or add them from the dashboard's Skills page:
 
 ```yaml
-workspace:
-  skills_path: ~/.turboclaw/skills  # Your custom skills go here
+skill_directories:
+  - ~/projects/my-skills
 ```
 
-These skills will be:
-- Offered as optional additions during agent creation
-- Symlinked (not copied) to agents, so updates propagate automatically
-- Excluded if they start with `turboclaw-` (reserved for bundled skills)
+These skills are:
+- Offered when you create an agent, and as checkboxes on each agent's page in the dashboard
+- Linked (not copied) to agents, so an edit reaches every agent that uses it
+- Ignored if their name starts with `turboclaw-` (reserved for bundled skills)
 
 Bundled skills are only for TurboClaw-essential functionality that every agent needs.
