@@ -996,7 +996,7 @@ export class Api {
       },
     };
     const valid = validateTask(task);
-    if (!valid.success) throw new UserError(type === "command" ? "Say which command to run." : "Say what to ask the agent.");
+    if (!valid.success) throw new UserError(type === "command" ? "Say which command to run." : "Write a prompt for the agent.");
 
     let file = old?.filename;
     if (!file) {
