@@ -119,42 +119,6 @@ export function copyTemplatesToAgent(workspaceDir: string, variables: TemplateVa
   });
 }
 
-const MEMORY_INITIAL_CONTENT =
-  `# Memory\n\nNotes consolidated from daily logs. Maintained automatically by the memory skill.\n`;
-
-export function setupAgentMemory(
-  mode: "shared" | "isolated",
-  agentWorkspaceDir: string,
-  sharedMemoryDir?: string
-): void {
-  if (mode === "shared") {
-    if (!sharedMemoryDir) {
-      throw new Error("sharedMemoryDir is required in shared mode");
-    }
-
-    // Ensure shared memory dir has the full structure (idempotent — safe to call multiple times)
-    mkdirSync(join(sharedMemoryDir, "daily"), { recursive: true });
-    const sharedMemoryFile = join(sharedMemoryDir, "MEMORY.md");
-    if (!existsSync(sharedMemoryFile)) {
-      writeFileSync(sharedMemoryFile, MEMORY_INITIAL_CONTENT, "utf-8");
-    }
-
-    // Symlink agent_workspace/memory → shared memory dir (relative, skip if already exists)
-    const symlinkPath = join(agentWorkspaceDir, "memory");
-    if (!existsSync(symlinkPath)) {
-      symlinkSync(relative(agentWorkspaceDir, sharedMemoryDir), symlinkPath);
-    }
-  } else {
-    // Isolated: create memory structure directly in the agent workspace
-    const memoryDir = join(agentWorkspaceDir, "memory");
-    mkdirSync(join(memoryDir, "daily"), { recursive: true });
-    const memoryFile = join(memoryDir, "MEMORY.md");
-    if (!existsSync(memoryFile)) {
-      writeFileSync(memoryFile, MEMORY_INITIAL_CONTENT, "utf-8");
-    }
-  }
-}
-
 export function setupAgentWorkspace(agentWorkspaceDir: string, skillsSourceDir: string): void {
   const skillsDestDir = join(agentWorkspaceDir, ".claude", "skills");
   mkdirSync(skillsDestDir, { recursive: true });

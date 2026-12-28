@@ -2,6 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { parseArgs } from "util";
+import { plainText } from "../plain-text";
 import { loadConfig, type Config } from "../../config/index";
 import { GoalError, Goals, every, goalsFile, shortDay, type Goal, type GoalStatus, type GoalTask, type LogEntry } from "../../lib/goals";
 import { readWake, removeWake, setWake } from "../../lib/goal-wake";
@@ -249,7 +250,7 @@ function taskCommand(goals: Goals, by: string, args: string[], flags: Record<str
 export async function goalsCommand(kind: "goal" | "task", argv: string[], baseDir = path.join(os.homedir(), ".turboclaw")): Promise<number> {
   let goals: Goals | undefined;
   try {
-    const { values, positionals } = parseArgs({ args: argv, options: { ...OPTIONS, decision: { type: "boolean" }, help: { type: "boolean", short: "h" } }, allowPositionals: true });
+    const { values, positionals } = parseArgs({ args: argv.map(plainText), options: { ...OPTIONS, decision: { type: "boolean" }, help: { type: "boolean", short: "h" } }, allowPositionals: true });
     if (values.help) {
       console.log(HELP);
       return 0;

@@ -43,6 +43,8 @@ test("an agent sets up a goal, works on it and finishes it", async () => {
   expect((await turboclaw(["goal", "wake", "G1", "every morning"], "roger")).err).toContain("isn't a schedule");
 
   await turboclaw(["task", "done", "T1", "Published", "it", "--link", "https://example.com/a"], "roger");
+  await turboclaw(["goal", "log", "G1", "- Written as a bullet"], "roger");
+  expect((await turboclaw(["goal", "show", "G1"])).out).toContain("[note] Written as a bullet");
   expect((await turboclaw(["goal", "due", "G1"])).code).toBe(1);
   expect((await turboclaw(["goal", "results", "G1"])).out).toContain("roger [done T1] Published it https://example.com/a");
   expect((await turboclaw(["task", "show", "T1"], "roger")).out).toContain("Write an article (every day, 1 done)");

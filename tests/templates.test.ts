@@ -10,13 +10,8 @@ import {
 } from "fs";
 import { join } from "path";
 
-// Import the functions under test — setupAgentMemory and setupAgentWorkspace do
-// NOT exist yet in src/lib/templates.ts (RED phase). The import itself will
-// succeed (TypeScript will not complain at runtime) but calling the functions
-// will throw because they are undefined.
 import {
   copyTemplatesToAgent,
-  setupAgentMemory,
   setupAgentWorkspace,
 } from "../src/lib/templates";
 
@@ -163,106 +158,7 @@ describe("copyTemplatesToAgent()", () => {
 });
 
 // ===========================================================================
-// 2. setupAgentMemory("shared", ...)
-// ===========================================================================
-
-describe("setupAgentMemory() — shared mode", () => {
-  it("creates the shared memory directory if it does not exist", () => {
-    const agentWorkspaceDir = makeTmpDir();
-    const sharedMemoryDir = join(makeTmpDir(), "shared-memory");
-
-    // sharedMemoryDir must NOT exist yet
-    expect(existsSync(sharedMemoryDir)).toBe(false);
-
-    setupAgentMemory("shared", agentWorkspaceDir, sharedMemoryDir);
-
-    expect(existsSync(sharedMemoryDir)).toBe(true);
-  });
-
-  it("creates a symlink at agentWorkspaceDir/memory pointing to sharedMemoryDir", () => {
-    const agentWorkspaceDir = makeTmpDir();
-    const sharedMemoryDir = join(makeTmpDir(), "shared-memory");
-
-    setupAgentMemory("shared", agentWorkspaceDir, sharedMemoryDir);
-
-    const symlinkPath = join(agentWorkspaceDir, "memory");
-    expect(existsSync(symlinkPath)).toBe(true);
-
-    const stat = lstatSync(symlinkPath);
-    expect(stat.isSymbolicLink()).toBe(true);
-  });
-
-  it("symlink at agentWorkspaceDir/memory resolves to the correct sharedMemoryDir target", () => {
-    const agentWorkspaceDir = makeTmpDir();
-    const sharedMemoryDir = join(makeTmpDir(), "shared-memory");
-
-    setupAgentMemory("shared", agentWorkspaceDir, sharedMemoryDir);
-
-    const symlinkPath = join(agentWorkspaceDir, "memory");
-    const target = readlinkSync(symlinkPath);
-    // Symlink is relative — resolve it against the directory containing the symlink
-    const resolvedTarget = join(agentWorkspaceDir, target);
-    expect(resolvedTarget).toBe(sharedMemoryDir);
-  });
-
-  it("creates a memory/daily/ subdirectory accessible via the symlink", () => {
-    const agentWorkspaceDir = makeTmpDir();
-    const sharedMemoryDir = join(makeTmpDir(), "shared-memory");
-
-    setupAgentMemory("shared", agentWorkspaceDir, sharedMemoryDir);
-
-    // daily/ is created inside sharedMemoryDir and accessible via the symlink
-    const dailyPath = join(agentWorkspaceDir, "memory", "daily");
-    expect(existsSync(dailyPath)).toBe(true);
-
-    const stat = lstatSync(dailyPath);
-    expect(stat.isDirectory()).toBe(true);
-  });
-});
-
-// ===========================================================================
-// 3. setupAgentMemory("isolated", ...)
-// ===========================================================================
-
-describe("setupAgentMemory() — isolated mode", () => {
-  it("creates agentWorkspaceDir/memory/ as a real directory", () => {
-    const agentWorkspaceDir = makeTmpDir();
-
-    setupAgentMemory("isolated", agentWorkspaceDir);
-
-    const memoryPath = join(agentWorkspaceDir, "memory");
-    expect(existsSync(memoryPath)).toBe(true);
-
-    const stat = lstatSync(memoryPath);
-    expect(stat.isDirectory()).toBe(true);
-    expect(stat.isSymbolicLink()).toBe(false);
-  });
-
-  it("creates agentWorkspaceDir/memory/daily/ directory", () => {
-    const agentWorkspaceDir = makeTmpDir();
-
-    setupAgentMemory("isolated", agentWorkspaceDir);
-
-    const dailyPath = join(agentWorkspaceDir, "memory", "daily");
-    expect(existsSync(dailyPath)).toBe(true);
-
-    const stat = lstatSync(dailyPath);
-    expect(stat.isDirectory()).toBe(true);
-  });
-
-  it("does NOT create any symlinks in the workspace", () => {
-    const agentWorkspaceDir = makeTmpDir();
-
-    setupAgentMemory("isolated", agentWorkspaceDir);
-
-    const memoryPath = join(agentWorkspaceDir, "memory");
-    const stat = lstatSync(memoryPath);
-    expect(stat.isSymbolicLink()).toBe(false);
-  });
-});
-
-// ===========================================================================
-// 4. setupAgentWorkspace()
+// 2. setupAgentWorkspace()
 // ===========================================================================
 
 describe("setupAgentWorkspace()", () => {

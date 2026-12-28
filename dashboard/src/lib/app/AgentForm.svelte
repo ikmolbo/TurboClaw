@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import Confirm from '#lib/app/Confirm.svelte';
-	import MemoryView from '#lib/app/MemoryView.svelte';
+	import MemoryList from '#lib/app/MemoryList.svelte';
 	import FolderDialog from '#lib/app/FolderDialog.svelte';
 	import Page from '#lib/app/Page.svelte';
 	import Pick from '#lib/app/Pick.svelte';
@@ -22,7 +22,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 
 	/** `agent` is missing for a new one. */
-	let { agent, files, logs = [], reload, tab = $bindable('basics'), file = $bindable('instructions') }: { agent?: Agent; files: AgentFiles; logs?: string[]; reload: () => void; tab?: string; file?: AgentFile } = $props();
+	let { agent, files, reload, tab = $bindable('basics'), file = $bindable('instructions') }: { agent?: Agent; files: AgentFiles; reload: () => void; tab?: string; file?: AgentFile } = $props();
 	const s = $derived(live.state!);
 	const now = $derived(s.agents.find((a) => a.id === agent?.id));
 
@@ -34,7 +34,7 @@
 		name: agent?.name ?? '', about: agent?.about ?? '', provider: agent?.provider ?? firstProvider?.name ?? '',
 		model: agent?.model ?? (firstProvider && firstProvider.harness !== 'claude' ? '' : s.settings.defaultModel), folder: agent?.folder ?? '', extraFolders: (agent?.extraFolders ?? []).map(({ path, about }) => ({ path, about })), memory: agent?.memory ?? 'own',
 		skills: agent?.skills ?? [], mcp: agent?.mcp ?? [], heartbeat: String(agent?.heartbeat ?? 0),
-		texts: { instructions: files.instructions.text, heartbeat: files.heartbeat.text, memories: files.memories.text }
+		texts: { instructions: files.instructions.text, heartbeat: files.heartbeat.text }
 	};
 	let draft = $state($state.snapshot(start));
 	let saving = $state(false);
@@ -173,6 +173,7 @@
 				<Field.Field>
 					<Field.FieldLabel for="memory">Memory</Field.FieldLabel>
 					<Pick id="memory" bind:value={draft.memory} options={[{ value: 'own', label: 'Its own' }, { value: 'shared', label: 'Shared with other agents' }]} />
+					<Field.FieldDescription>{draft.memory === 'shared' ? 'It can search what other sharing agents remember, and they can search what it remembers from now on.' : 'No other agent can see what it remembers.'}</Field.FieldDescription>
 				</Field.Field>
 				<Field.Field>
 					<Field.FieldLabel for="beat">Heartbeat</Field.FieldLabel>
@@ -222,10 +223,7 @@
 			<Textarea class="min-h-96 font-mono" aria-label={files[file].name} spellcheck={false} bind:value={draft.texts[file]} />
 		</Tabs.Content>
 		{#if agent}
-			<Tabs.Content value="memory" class="flex flex-col gap-4">
-				{#if agent.memory === 'shared'}<p class="text-muted-foreground text-sm">This is the <a class="underline" href={resolve('/memory')}>shared memory</a>, so an edit reaches every agent that uses it.</p>{/if}
-				<MemoryView agent={agent.id} {logs} bind:text={draft.texts.memories} />
-			</Tabs.Content>
+			<Tabs.Content value="memory"><MemoryList agent={agent.id} /></Tabs.Content>
 		{/if}
 	</Tabs.Root>
 </Page>

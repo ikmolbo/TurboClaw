@@ -8,12 +8,14 @@ One process, the daemon (`src/daemon/index.ts`), does everything. Once a second 
 
 - Messages reach the queue from Telegram (`src/channels/`), jobs (`src/scheduler/`), heartbeats, or `turboclaw send`. An agent handles one at a time.
 - `config.yaml` is the only source of settings. The daemon reads it again every minute, and straight after a change in the dashboard.
-- State is plain files in `~/.turboclaw`, except for long-term goals, which are in an SQLite database (`src/lib/goals.ts`).
+- State is plain files in `~/.turboclaw`, except for long-term goals and memories, which are in SQLite databases (`goals.db` and `memory.db`, both built on `src/lib/store.ts`).
 - The dashboard's server (`src/dashboard/`) runs inside the daemon, and is only loaded when `dashboard.enabled` is on.
 
-## Goals
+## Goals and memories
 
-- An agent is told where its goals stand in front of its message, not in the system prompt: changing that during a conversation means paying for the whole of it again. It happens when a session starts, on the first message of each day, and after someone else changes a goal.
+- `src/lib/memory.ts` decides who can see what, in `visible`. Every read and change by an agent goes through it, and only a person (`null`) sees everything.
+- Agents may still be told to use the old ways, `memory read`, `memory write` and `--consolidated`, so those must keep working.
+- An agent is told what it remembers and where its goals stand in front of its message, not in the system prompt: changing that during a conversation means paying for the whole of it again. Memories are given once, when a session starts. Goals are given then, on the first message of each day, and after someone else changes a goal.
 - The brief is worked out from the records each time. Don't store anything that could be worked out, such as how many were missed.
 - Every change goes in the log, in the same transaction. Change the tables only by adding a new `user_version`, because agents and the daemon may be running different versions for a moment.
 - `turboclaw goal due` exits 0 for work to do, 1 for none and 2 for a mistake, as a job's check should.

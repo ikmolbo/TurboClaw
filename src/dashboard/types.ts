@@ -5,6 +5,8 @@
 import type { Run, RunSummary } from "../lib/activity";
 export type { Run, RunSummary };
 import type { GoalStatus, LogKind, RoutineProgress, TaskStatus } from "../lib/goal-types";
+import type { MemoryTag } from "../lib/memory-types";
+export type { MemoryTag };
 
 /** Paths are written with ~ for the home folder. Times are milliseconds since 1970. */
 export interface State {
@@ -18,8 +20,6 @@ export interface State {
   mcp: Mcp[];
   jobs: Job[];
   goals: Goal[];
-  /** null until an agent has used it. */
-  sharedMemory: { folder: string; usedBy: string[] } | null;
   recent: RunSummary[];
   /** Changes whenever something new is added to the activity record. */
   activity: string;
@@ -65,7 +65,7 @@ export interface Agent {
   last: RunSummary | null;
 }
 
-export type AgentFile = "instructions" | "heartbeat" | "memories";
+export type AgentFile = "instructions" | "heartbeat";
 export interface TextFile {
   name: string;
   text: string;
@@ -74,11 +74,22 @@ export interface TextFile {
 }
 export type AgentFiles = Record<AgentFile, TextFile>;
 
+/** `until` is the day it goes, or null for one that lasts. `removed` is the day it went. */
 export interface Memory {
-  /** MEMORY.md, the long-term memory. */
-  file: TextFile;
-  /** Daily logs, newest first, such as "daily/2026-12-28.md" or "archive/2026-11-02.md". */
-  logs: string[];
+  id: number;
+  agent: string;
+  shared: boolean;
+  everyone: boolean;
+  tag: MemoryTag;
+  text: string;
+  day: string;
+  until: string | null;
+  removed: string | null;
+  why: string | null;
+}
+export interface MemoryPage {
+  memories: Memory[];
+  hasMore: boolean;
 }
 
 export interface AgentInput {

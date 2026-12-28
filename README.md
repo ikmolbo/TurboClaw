@@ -26,7 +26,7 @@ TurboClaw runs multiple Claude Code, Codex and OpenCode agents simultaneously, e
 - **Voice transcription** — Any OpenAI-compatible provider (OpenAI, Groq, Mistral Voxtral…)
 - **Task scheduler** — Built-in cron system; no system cron needed
 - **Heartbeats** — Agents check in proactively on a configurable interval
-- **Memory system** — Persistent memory with daily logs and consolidation (shared or isolated)
+- **Memory system** — Agents remember preferences, lessons and facts, can search them, and tidy them weekly
 - **Long-term goals** — Agents plan work over weeks, and pick it up each day where they left off
 - **Skills system** — One shared copy of each skill, linked into the agents that use it
 - **MCP servers** — Choose which extra tools each agent gets
@@ -192,7 +192,7 @@ cd dashboard && bun install && bun run build
 | Home | See problems, what each agent is doing, and which jobs run next |
 | Activity | Look through every run and check: the request, each step, the reply and the tokens used |
 | Jobs | Add, edit, pause, test and run scheduled jobs |
-| Agents | Create, edit, duplicate and delete agents: model, bot, skills, MCP servers, instructions and memory, including daily logs |
+| Agents | Create, edit, duplicate and delete agents: model, bot, skills, MCP servers, instructions and memories |
 | Skills | Edit skills in one place, add skill folders, and share copies that sit in agents' own folders |
 | MCP servers | Add servers, test them, and choose which agents use them |
 | Settings | Set defaults, keys, voice messages and who can message your bots, edit the settings file, and undo changes |
@@ -226,27 +226,9 @@ turboclaw agents show <id>         # Show agent details
 turboclaw agents remove <id>       # Remove agent
 ```
 
-The `add` wizard prompts for name, provider, model, memory mode, Telegram bot token, and skills. It then writes the config, scaffolds the working directory with default templates (`AGENTS.md`, `HEARTBEAT.md`, `LEARNINGS.md`, `ONBOARDING.md`), links the skills you chose, and sets up the memory directory.
+The `add` wizard prompts for name, provider, model, memory mode, Telegram bot token, and skills. It then writes the config, scaffolds the working directory with default templates (`AGENTS.md`, `HEARTBEAT.md`, `ONBOARDING.md`), and links the skills you chose.
 
 An agent's standing instructions are in `AGENTS.md` in its working directory. Claude Code only reads that file if there is no `CLAUDE.md` there or in a folder above it, and needs version 2.1.277 or later. Agents made by earlier versions of TurboClaw have a `CLAUDE.md`, which keeps working. To switch one over, rename the file, and don't keep both.
-
-## Memory
-
-Each agent gets a `memory/` directory containing:
-
-```
-memory/
-├── MEMORY.md          # Consolidated long-term memory
-├── daily/
-│   └── YYYY-MM-DD.md  # Daily incremental logs
-└── archive/           # Archived daily logs post-consolidation
-```
-
-**Shared mode** (`memory_mode: shared`): all agents symlink to a single `~/.turboclaw/workspaces/shared/` directory. Useful for teams of agents that need shared context.
-
-**Isolated mode** (`memory_mode: isolated`): each agent gets its own `memory/` inside its working directory.
-
-The `turboclaw setup` wizard bootstraps the shared memory directory automatically.
 
 ## Scheduling
 
@@ -335,12 +317,28 @@ Skills are Claude Code skill files. Keep yours in `~/.turboclaw/skills`, or in a
 
 Bundled skills, which every agent gets, including any added later:
 
-- `turboclaw-memory` — Daily logging, consolidation, and recall. Supports both shared and isolated memory modes.
+- `turboclaw-memory` — What to remember, how to find it, and tidying up
 - `turboclaw-send-user-message` — Send a message back to the user via Telegram
 - `turboclaw-goals` — Plan long-term work and carry on with it each session
 - `turboclaw-schedule` — View and manage scheduled tasks from within a conversation
 
 See `skills/README.md` for adding custom skills.
+
+## Memory
+
+Agents forget everything between sessions except what they save. Each memory is one fact, with a type (preference, lesson, decision and so on). A short-term one goes after 30 days, and a lasting one stays. When a session starts, TurboClaw gives the agent its lasting memories and the last week's notes, up to a limit, and the agent can search the rest.
+
+```bash
+turboclaw memory search roger invoices   # the best matches first, including "invoice"
+turboclaw memory list roger --lasting
+turboclaw memory help                    # everything else
+```
+
+An agent's memory is its own (`memory_mode: isolated`) or shared. No other agent can see what's in an agent's own memory. Agents that share can search each other's, but each is only given its own at the start, plus any marked as being for everyone.
+
+A job called "Tidy memories" runs weekly. It asks each agent with something new to look through it, keep what matters, and put together what belongs together. Whatever is removed, by an agent, by you or because its time was up, can be brought back for 90 days. The dashboard's Memory page shows them all, to search, change, delete or restore.
+
+They're in `~/.turboclaw/memory.db`, with copies of the last seven days in `~/.turboclaw/state/memory-backup`. Agents from before this kept theirs in `memory/` and `LEARNINGS.md`. TurboClaw takes those in when it starts, and leaves the files as they are.
 
 ## Long-term goals
 
@@ -480,6 +478,10 @@ src/
     mcp.ts                   # Gives agents their MCP servers, and tests them
     goals.ts                 # Long-term goals, and what agents are told about them
     goal-wake.ts             # The job that wakes an agent to work on a goal
+    memory.ts                # What agents remember, and what they start with
+    memory-import.ts         # Takes in memories from files
+    memory-tidy.ts           # The weekly job
+    store.ts                 # What the goals and memory databases have in common
     history.ts               # Record of every run and check
     versions.ts              # Previous versions, for undo
     templates.ts             # Agent workspace scaffolding and memory setup

@@ -346,6 +346,8 @@ describe("executor — executePrompt()", () => {
     };
     expect(await sent("hello")).toBe("<goals>G1</goals>\n\nhello");
     expect(asked).toEqual(["sam s1"]);
+    const memories = { startFor: (reader: object, session: string) => `<memory>${JSON.stringify(reader)} ${session}</memory>` } as any;
+    expect(await sent("hello", { goals, memories })).toBe('<memory>{"agent":"sam","shared":true} s1</memory>\n\n<goals>G1</goals>\n\nhello');
     expect(await sent("/compact")).toBe("/compact");
     expect(await sent("hello", {})).toBe("hello");
     expect(await sent("hello", { goals: { briefFor: () => { throw new Error("broken"); } } })).toBe("hello");

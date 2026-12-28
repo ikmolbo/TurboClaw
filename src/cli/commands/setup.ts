@@ -187,18 +187,6 @@ export async function setupCommand(options: SetupOptions = {}): Promise<() => vo
     mkdirSync(dir, { recursive: true });
   }
 
-  // Bootstrap the shared memory directory inside the workspace (best-effort)
-  try {
-    const sharedMemoryDir = join(resolvedWorkspacePath, "shared");
-    mkdirSync(join(sharedMemoryDir, "daily"), { recursive: true });
-    const sharedMemoryFile = join(sharedMemoryDir, "MEMORY.md");
-    if (!existsSync(sharedMemoryFile)) {
-      writeFileSync(sharedMemoryFile, "# Memory\n\nNotes consolidated from daily logs. Maintained automatically by the memory skill.\n", "utf-8");
-    }
-  } catch {
-    // Non-fatal — workspace path may not be accessible yet
-  }
-
   // Write config file
   const isFreshInstall = Object.keys(existingConfig).length === 0;
   let configContent: string;

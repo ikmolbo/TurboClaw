@@ -5,14 +5,7 @@ These skills are automatically installed on every agent. Agents that were made b
 ## Bundled Skills
 
 ### turboclaw-memory
-Complete memory management with three modes:
-- **Log mode** - Append highlights to daily logs throughout the day
-- **Consolidate mode** - Summarize all daily logs to MEMORY.md and reset conversation
-- **Recall mode** - Search and retrieve past memories
-
-When creating an agent, you'll be prompted to set up automatic memory management schedules:
-- Daily consolidation (2am)
-- Regular context clearing (every 6 hours)
+What an agent remembers between sessions: what's worth saving and for how long, searching it, correcting it, and tidying up when the weekly job asks.
 
 See: [turboclaw-memory/SKILL.md](./turboclaw-memory/SKILL.md)
 

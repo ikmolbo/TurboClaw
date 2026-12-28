@@ -46,6 +46,7 @@ dashboard:
 let dash: any;
 let history: any;
 let goals: any;
+let memories: any;
 let paused = false;
 let reloads = 0;
 let prepared: string[] = [];
@@ -75,11 +76,13 @@ async function agentInput(id: string, changes: object = {}) {
 afterAll(() => {
   dash?.stop();
   goals?.close();
+  memories?.close();
 });
 
 beforeEach(async () => {
   dash?.stop();
   goals?.close();
+  memories?.close();
   fs.rmSync(base, { recursive: true, force: true });
   fs.mkdirSync(skillsOf("sam"), { recursive: true });
   fs.mkdirSync(tasksDir, { recursive: true });
@@ -90,6 +93,7 @@ beforeEach(async () => {
   const { loadConfig } = await import("../../src/config/index");
   const { History } = await import("../../src/lib/history");
   const { Goals, goalsFile } = await import("../../src/lib/goals");
+  const { Memories, memoryFile } = await import("../../src/lib/memory");
   const { startDashboard } = await import("../../src/dashboard/server");
   let config = await loadConfig(configPath);
   config.dashboard!.port = 0;
@@ -99,8 +103,9 @@ beforeEach(async () => {
   installState = { ready: true };
   history = new History(path.join(base, "history"));
   goals = new Goals(goalsFile(base));
+  memories = new Memories(memoryFile(base));
   dash = startDashboard({
-    baseDir: base, configPath, tasksDir, queueDir, history, goals, bots,
+    baseDir: base, configPath, tasksDir, queueDir, history, goals, memories, bots,
     config: () => config,
     reload: async () => { reloads++; config = await loadConfig(configPath); },
     power: { startedAt: 1, paused: () => paused, restarting: () => false, stop: async () => { paused = true; }, start: async () => { paused = false; }, restart: () => {} },
@@ -227,38 +232,30 @@ describe("agents", () => {
     expect(await sam()).toEqual([]);
   });
 
-  test("memories can be read, and only from the memory folder", async () => {
-    expect((await state()).sharedMemory).toBe(null);
-    const own = path.join(workspace("sam"), "memory");
-    for (const [file, content] of [["MEMORY.md", "long"], ["daily/2026-12-27.md", "older"], ["daily/2026-12-28.md", "newer"], ["archive/2026-11-02.md", "oldest"], ["secret.md", "no"]]) {
-      fs.mkdirSync(path.dirname(path.join(own, file!)), { recursive: true });
-      fs.writeFileSync(path.join(own, file!), content!);
-    }
-    const { body } = await call("GET", "memory?agent=sam");
-    expect([body.file.text, body.logs]).toEqual(["long", ["daily/2026-12-28.md", "daily/2026-12-27.md", "archive/2026-11-02.md"]]);
-    const log = (p: string) => call("GET", `memory-log?agent=sam&path=${encodeURIComponent(p)}`);
-    expect((await log("daily/2026-12-28.md")).body.text).toBe("newer");
-    for (const p of ["daily/../secret.md", "secret.md", "../../../config.yaml", ""]) expect((await log(p)).status).toBe(404);
+  test("memories can be added, found, changed, deleted and brought back", async () => {
+    const list = async (query = "") => (await call("GET", `memories?${query}`)).body.memories;
+    expect((await call("POST", "memories", { agent: "sam", text: "Likes tea", tag: "preference", lasting: true })).status).toBe(200);
+    memories.add("ann", { text: "Shared thing", shared: true });
+    expect(await list()).toHaveLength(2);
+    expect(await list("agent=sam")).toEqual([expect.objectContaining({ id: 1, text: "Likes tea", tag: "preference", until: null, shared: false })]);
+    expect(await list("words=thing&kind=short")).toHaveLength(1);
+    expect((await call("GET", "memories?count=1")).body.hasMore).toBe(true);
+
+    expect((await call("PUT", "memories/1", { text: "Likes coffee", lasting: false })).status).toBe(200);
+    expect((await call("PUT", "memories/1", { text: " " })).status).toBe(400);
+    expect((await call("PUT", "memories/99", { text: "x" })).status).toBe(400);
+    expect((await call("DELETE", "memories/1")).status).toBe(200);
+    expect(await list("agent=sam")).toEqual([]);
+    expect(await list("kind=removed")).toEqual([expect.objectContaining({ text: "Likes coffee", why: "Deleted in the dashboard" })]);
+    await call("POST", "memories/1/restore", {});
+    expect(await list("agent=sam")).toHaveLength(1);
   });
 
-  test("the shared memory can be read, edited and undone", async () => {
-    await call("PUT", "agents/sam", await agentInput("sam", { memory: "shared" }));
-    expect((await state()).sharedMemory).toEqual({ folder: "~/.turboclaw/workspaces/shared", usedBy: ["sam"] });
-    const { file } = (await call("GET", "memory")).body;
-    const { undo } = (await call("PUT", "memory", { text: "ours", hash: file.hash })).body;
-    expect((await call("GET", "memory?agent=sam")).body.file.text).toBe("ours");
-    expect((await call("PUT", "memory", { text: "late", hash: file.hash })).status).toBe(409);
-    await call("POST", `undo/${undo}`, {});
-    expect((await call("GET", "memory")).body.file.text).toBe(file.text);
-  });
-
-  test("switching to shared memory keeps its own memories for later", async () => {
-    fs.mkdirSync(path.join(workspace("sam"), "memory"));
-    fs.writeFileSync(path.join(workspace("sam"), "memory", "MEMORY.md"), "mine");
-    await call("PUT", "agents/sam", await agentInput("sam", { memory: "shared" }));
-    expect((await call("GET", "agents/sam/files")).body.memories.text).not.toBe("mine");
-    await call("PUT", "agents/sam", await agentInput("sam", { memory: "own" }));
-    expect((await call("GET", "agents/sam/files")).body.memories.text).toBe("mine");
+  test("deleting an agent with its folder deletes its own memories, but not what it shared", async () => {
+    memories.add("sam", { text: "Mine" });
+    memories.add("sam", { text: "Ours", shared: true });
+    expect((await call("DELETE", "agents/sam?folder=1")).status).toBe(200);
+    expect((await call("GET", "memories")).body.memories.map((m: any) => m.text)).toEqual(["Ours"]);
   });
 });
 

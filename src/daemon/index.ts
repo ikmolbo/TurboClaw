@@ -27,6 +27,9 @@ import { TelegramStreamer } from "../channels/telegram";
 import { Bots } from "../channels/bots";
 import { Goals, goalOfJob, goalsFile, noteSession } from "../lib/goals";
 import { describeStep, History, type Run } from "../lib/history";
+import { Memories, memoryFile } from "../lib/memory";
+import { importMemoryFiles } from "../lib/memory-import";
+import { ensureTidyJob } from "../lib/memory-tidy";
 import { stopCommands } from "../lib/processes";
 import { addBuiltInSkills } from "../lib/skills";
 import { getOrCreateSessionId, readSessionId, writeSessionId } from "../lib/sessions";
@@ -211,6 +214,7 @@ export async function handleMessage(
     interruptedAgents?: Set<string>;
     history?: History;
     goals?: Goals;
+    memories?: Memories;
     onMcpStatus?: (agentId: string, servers: McpStatuses) => void;
   }
 ): Promise<void> {
@@ -260,7 +264,7 @@ export async function handleMessage(
     isNewSession = result.isNew;
   }
 
-  const execOptions = { agentId, config, reset: shouldReset, sessionId, isNewSession, goals: options?.goals };
+  const execOptions = { agentId, config, reset: shouldReset, sessionId, isNewSession, goals: options?.goals, memories: options?.memories };
 
   // A session that was for a goal always leaves something for the next one to go by
   const startedAt = Date.now();
@@ -466,6 +470,17 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
 
     const history = new History(path.join(baseDir, "history"), () => config.history_days);
     const goals = new Goals(goalsFile(baseDir), () => config.timezone);
+    const memories = new Memories(memoryFile(baseDir), () => config.timezone);
+    const takeInMemories = () => {
+      try {
+        const added = importMemoryFiles(memories, config);
+        if (Object.keys(added).length) logger.info("Took in memories from files", added);
+        ensureTidyJob(tasksDir, path.join(baseDir, "state", "tidy-job"));
+      } catch (error) {
+        logger.error("Could not take in memories from files", error);
+      }
+    };
+    takeInMemories();
 
     // Start Telegram bots for agents with telegram config
     const bots = new Bots();
@@ -486,6 +501,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
       const newConfig = await loadConfig(configPath);
       if (JSON.stringify(newConfig) !== JSON.stringify(config)) {
         config = newConfig;
+        takeInMemories();
         logger.debug("Config reloaded");
       }
       void syncBots();
@@ -549,7 +565,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
           prepare: (harness) => prepareHarness(harness),
           models: (harness, name, provider) => listModels(harness, findHarness(harness)!, name, provider),
         };
-        dashboard = startDashboard({ baseDir, configPath, tasksDir, queueDir, config: () => config, history, goals, bots, reload: reloadConfig, power, harnesses });
+        dashboard = startDashboard({ baseDir, configPath, tasksDir, queueDir, config: () => config, history, goals, memories, bots, reload: reloadConfig, power, harnesses });
       } catch (error) {
         // Its address may not be ready yet, soon after the machine starts
         logger.error("The dashboard could not start. Trying again in a minute", error);
@@ -589,9 +605,10 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
       if (reloadNow - lastConfigReload >= CONFIG_RELOAD_INTERVAL_MS) {
         lastConfigReload = reloadNow;
         try {
-          goals.backUp();
+          memories.expire();
+          for (const store of [goals, memories]) store.backUp();
         } catch (error) {
-          logger.error("Could not back up the goals", error);
+          logger.error("Could not look after the goals and memories", error);
         }
         try {
           await reloadConfig();
@@ -616,7 +633,7 @@ export async function runDaemon(options?: DaemonOptions): Promise<"restart" | vo
           const bot = bots.get(agentId);
           handleMessage(queued.message, config, {
             queueDir, resetDir, bot,
-            activeExecutions, interruptedAgents, history, goals,
+            activeExecutions, interruptedAgents, history, goals, memories,
             onMcpStatus: (id, servers) => dashboard?.recordMcp(id, servers),
           })
             .catch((err) => {

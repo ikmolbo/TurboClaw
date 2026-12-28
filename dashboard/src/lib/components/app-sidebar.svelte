@@ -21,7 +21,7 @@
 	const nav = $derived([
 		{ title: 'Overview', items: [{ title: 'Home', url: resolve('/').replace(/\/$/, '') }, { title: 'Activity', url: resolve('/activity') }, { title: 'Goals', url: resolve('/goals') }, { title: 'Jobs', url: resolve('/jobs') }] },
 		{ title: 'Agents', items: agents },
-		{ title: 'Set up', items: [{ title: 'Skills', url: resolve('/skills') }, { title: 'MCP servers', url: resolve('/mcp') }, ...(live.state!.sharedMemory ? [{ title: 'Shared memory', url: resolve('/memory') }] : []), { title: 'Settings', url: resolve('/settings') }] }
+		{ title: 'Set up', items: [{ title: 'Skills', url: resolve('/skills') }, { title: 'MCP servers', url: resolve('/mcp') }, { title: 'Memory', url: resolve('/memory') }, { title: 'Settings', url: resolve('/settings') }] }
 	]);
 	const found = $derived.by(() => {
 		const has = (t: string) => t.toLowerCase().includes(search.trim().toLowerCase());

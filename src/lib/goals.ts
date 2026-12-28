@@ -9,16 +9,17 @@
  * remembering to look.
  */
 
-import { Database } from "bun:sqlite";
-import fs from "fs";
+import type { Database } from "bun:sqlite";
 import os from "os";
 import path from "path";
 
+import { Store, StoreError, addDays, asDate, shortDay } from "./store";
 import type { Goal, GoalStatus, GoalTask, LogEntry, LogKind, RoutineProgress } from "./goal-types";
 
 export type * from "./goal-types";
+export { shortDay };
 
-export class GoalError extends Error {}
+export class GoalError extends StoreError {}
 
 const SCHEMA = `
   CREATE TABLE goals (
@@ -46,13 +47,9 @@ const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEF
 export const DEFAULT_REVIEW = 7;
 
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-const asDate = (day: string) => new Date(`${day}T12:00:00Z`);
-const addDays = (day: string, n: number) => new Date(asDate(day).getTime() + n * 86_400_000).toISOString().slice(0, 10);
 const daysBetween = (from: string, to: string) => Math.round((asDate(to).getTime() - asDate(from).getTime()) / 86_400_000);
 const monday = (day: string) => addDays(day, -((asDate(day).getUTCDay() + 6) % 7));
 const isDay = (text: string) => /^\d{4}-\d{2}-\d{2}$/.test(text) && !isNaN(asDate(text).getTime()) && asDate(text).toISOString().slice(0, 10) === text;
-/** "Mon 28 Dec" */
-export const shortDay = (day: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(asDate(day)).replace(",", "");
 export const every = (days: number | null) => (!days ? "never" : days === 1 ? "every day" : `every ${days} days`);
 const oneLine = (text: string, max: number) => {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -63,53 +60,9 @@ export function goalsFile(baseDir = path.join(os.homedir(), ".turboclaw")): stri
   return path.join(baseDir, "goals.db");
 }
 
-export class Goals {
-  private open?: Database;
-
-  /** The file is only made when the first goal is. */
-  constructor(private file: string, private timezone: () => string = () => "UTC", private now: () => Date = () => new Date()) {}
-
-  /** Null while there are no goals, so that asking doesn't create the file. */
-  private get db(): Database | null {
-    if (!this.open && fs.existsSync(this.file)) this.open = this.connect();
-    return this.open ?? null;
-  }
-
-  private connect(): Database {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const db = new Database(this.file, { create: true, strict: true });
-    // Several agents and the daemon use it at once: wait for each other, and never block reading
-    db.run("PRAGMA busy_timeout = 5000");
-    db.run("PRAGMA journal_mode = WAL");
-    db.run("PRAGMA foreign_keys = ON");
-    fs.chmodSync(this.file, 0o600);
-    db.transaction(() => {
-      const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
-      if (user_version > VERSIONS.length) throw new GoalError("The goals were saved by a newer version of TurboClaw. Update it first.");
-      for (const sql of VERSIONS.slice(user_version)) db.run(sql);
-      if (user_version < VERSIONS.length) db.run(`PRAGMA user_version = ${VERSIONS.length}`);
-    }).immediate();
-    return db;
-  }
-
-  close(): void {
-    this.open?.close();
-    this.open = undefined;
-  }
-
-  today(): string {
-    return new Intl.DateTimeFormat("en-CA", { timeZone: this.timezone(), dateStyle: "short" }).format(this.now());
-  }
-
-  private all<T>(sql: string, ...values: (string | number | null)[]): T[] {
-    return (this.db?.query(sql).all(...values) ?? []) as T[];
-  }
-
-  /** Changes are made together with their log entry, or not at all. */
-  private change<T>(work: (db: Database) => T): T {
-    this.open ??= this.connect();
-    const db = this.open;
-    return db.transaction(() => work(db)).immediate();
+export class Goals extends Store {
+  constructor(file: string, timezone: () => string = () => "UTC", now: () => Date = () => new Date()) {
+    super(file, VERSIONS, timezone, now);
   }
 
   private log(db: Database, entry: { goal: number; task?: number; by: string; kind: LogKind; text?: string; link?: string; value?: number; before?: string }): void {
@@ -540,21 +493,6 @@ export class Goals {
   /** Whether this agent has recorded anything about a goal since a moment ago. */
   recordedSince(goalId: number, agent: string, at: number): boolean {
     return this.all("SELECT 1 FROM log WHERE goal_id = ? AND by = ? AND kind != 'auto' AND at >= ? LIMIT 1", goalId, agent, at).length > 0;
-  }
-
-  /** A copy for each of the last few days, which is also safe to back up: copying the live file might not be. */
-  backUp(keep = 7): void {
-    if (!this.db) return;
-    const dir = path.join(path.dirname(this.file), "state", "goals-backup");
-    const copy = path.join(dir, `${this.today()}.db`);
-    if (fs.existsSync(copy)) return;
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    fs.rmSync(`${copy}.tmp`, { force: true });
-    this.db.query("VACUUM INTO ?").run(`${copy}.tmp`);
-    fs.chmodSync(`${copy}.tmp`, 0o600);
-    fs.renameSync(`${copy}.tmp`, copy);
-    const copies = fs.readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
-    for (const old of copies.slice(0, -keep)) fs.rmSync(path.join(dir, old));
   }
 }
 

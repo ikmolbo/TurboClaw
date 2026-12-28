@@ -81,7 +81,7 @@ Commands:
   status             Show system status
   agents [cmd]       Manage agents (list, add, show, remove, install-skill)
   schedule [cmd]     Manage scheduled tasks (list, add, remove, enable, disable)
-  memory [cmd]       Memory log and search (log, search)
+  memory [cmd]       What agents remember (see: memory help)
   goal [cmd]         Long-term goals: plans, progress and results (see: goal help)
   task [cmd]         Tasks within a goal
   send               Send a message to a user
@@ -237,13 +237,7 @@ async function executeCommand(parsed: ParsedArgs) {
 
     case "memory": {
       const { memoryCommand } = await import("./commands/memory");
-      const { loadConfig } = await import("../config/index");
-      const path = await import("path");
-      const os = await import("os");
-
-      const configPath = path.join(os.homedir(), ".turboclaw", "config.yaml");
-      const config = await loadConfig(configPath);
-      await memoryCommand(parsed.args, config);
+      process.exitCode = await memoryCommand(parsed.args);
       break;
     }
 

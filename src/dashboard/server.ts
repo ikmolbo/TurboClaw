@@ -13,6 +13,7 @@ import type { Bots } from "../channels/bots";
 import type { McpStatuses } from "../agents/executor";
 import type { OtherHarness } from "../agents/harness";
 import type { Goals } from "../lib/goals";
+import type { Memories } from "../lib/memory";
 import type { History } from "../lib/history";
 import { isInside } from "../lib/files";
 import { createLogger } from "../lib/logger";
@@ -51,6 +52,7 @@ export interface DashboardOptions {
   config: () => Config;
   history: History;
   goals: Goals;
+  memories: Memories;
   bots: Bots;
   /** Apply settings that were just saved. */
   reload: () => Promise<void>;

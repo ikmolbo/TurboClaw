@@ -10,6 +10,7 @@ import { ensureFilesDir } from "../lib/files";
 import { mcpArgs } from "../lib/mcp";
 import type { Usage } from "../lib/history";
 import type { Goals } from "../lib/goals";
+import type { Memories } from "../lib/memory";
 import { DRAIN_MS } from "../lib/processes";
 import { isNewToClaude } from "../lib/harness-sessions";
 import { agentHarness, ensureHarness, findHarness, harnessTitle, installCommand, type OtherHarness } from "./harness";
@@ -127,25 +128,33 @@ export interface ExecuteOptions {
   sessionId?: string;
   /** When true, use --session-id (new session). When false, use --resume (continue). */
   isNewSession?: boolean;
-  /** Where the agent's long-term goals are kept. */
+  /** Where the agent's long-term goals are kept, and what it remembers. */
   goals?: Goals;
+  memories?: Memories;
 }
 
 /**
- * The message, with where the agent's goals stand in front when it needs telling.
- * It isn't part of the system prompt, because changing that during a
- * conversation means paying for the whole of it again.
+ * The message, with what the agent remembers and where its goals stand in front
+ * when it needs telling. It isn't part of the system prompt, because changing
+ * that during a conversation means paying for the whole of it again.
  */
-function withGoals(message: string, { goals, agentId, sessionId }: ExecuteOptions): string {
+function withRecords(message: string, { goals, memories, config, agentId, sessionId }: ExecuteOptions): string {
   // A command such as /compact only works at the very start
-  if (!goals || !agentId || !sessionId || message.startsWith("/")) return message;
-  try {
-    const brief = goals.briefFor(agentId, sessionId);
-    return brief ? `${brief}\n\n${message}` : message;
-  } catch (error) {
-    logger.error("Could not work out where the goals stand", error);
-    return message;
-  }
+  if (!agentId || !sessionId || message.startsWith("/")) return message;
+  const tryTo = (what: string, work: () => string | null | undefined) => {
+    try {
+      return work();
+    } catch (error) {
+      logger.error(`Could not tell the agent ${what}`, error);
+      return null;
+    }
+  };
+  const isShared = config?.agents?.[agentId]?.memory_mode !== "isolated";
+  return [
+    tryTo("what it remembers", () => memories?.startFor({ agent: agentId, shared: isShared }, sessionId)),
+    tryTo("where its goals stand", () => goals?.briefFor(agentId, sessionId)),
+    message,
+  ].filter(Boolean).join("\n\n");
 }
 
 /** The environment every harness gets: ours, the settings', and who the agent is. */
@@ -302,7 +311,7 @@ export async function executePrompt(
   message: string,
   options: ExecuteOptions & { onStart?: (handle: StreamingHandle) => void } = {}
 ): Promise<ExecutionResult> {
-  message = withGoals(message, options);
+  message = withRecords(message, options);
   const harness = agentHarness(options.config, options.agentId);
   if (harness !== "claude") {
     logger.info(`Executing ${harnessTitle(harness)}`, { workingDir: workingDirectory, messageLength: message.length, agentId: options.agentId });
@@ -440,7 +449,7 @@ export function executePromptStreaming(
   callbacks: StreamingCallbacks,
   options: ExecuteOptions = {}
 ): StreamingHandle {
-  message = withGoals(message, options);
+  message = withRecords(message, options);
   const harness = agentHarness(options.config, options.agentId);
   if (harness !== "claude") {
     logger.info(`Executing ${harnessTitle(harness)} (streaming)`, { workingDir: workingDirectory, messageLength: message.length, agentId: options.agentId });

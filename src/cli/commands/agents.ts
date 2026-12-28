@@ -10,7 +10,7 @@ import * as prompts from "@clack/prompts";
 
 const logger = createLogger("cli");
 
-import { copyTemplatesToAgent, setupAgentMemory } from "../../lib/templates";
+import { copyTemplatesToAgent } from "../../lib/templates";
 
 export interface AgentInfo {
   id: string;
@@ -215,16 +215,6 @@ export async function createAgent(
     const message = error instanceof Error ? error.message : String(error);
     logger.warn("Failed to copy some templates", { error: message });
     // Don't fail agent creation if template copying fails - it's not critical
-  }
-
-  // Set up memory structure (shared symlink or isolated directory)
-  try {
-    const sharedMemoryDir = join(config.workspace.path, "shared");
-    setupAgentMemory(agentData.memory_mode, workingDir, sharedMemoryDir);
-    logger.debug("Set up memory structure", { mode: agentData.memory_mode });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    logger.warn("Failed to set up memory structure", { error: message });
   }
 
   // Link the built-in skills, and any others asked for
@@ -446,10 +436,7 @@ export async function interactiveCreateAgent(config: Config, configPath: string)
     }
 
     // Show a tidy summary of what was created
-    const sharedMemoryPath = join(config.workspace.path, "shared");
-    const memoryLine = (memoryMode as string) === "shared"
-      ? `✓ Memory: Shared → ${sharedMemoryPath}`
-      : `✓ Memory: Isolated (memory/ in workspace)`;
+    const memoryLine = (memoryMode as string) === "shared" ? "✓ Memory: shared with other agents" : "✓ Memory: its own";
     const summaryLines: string[] = [
       `✓ Workspace: ${workingDir as string}`,
       memoryLine,
@@ -461,82 +448,6 @@ export async function interactiveCreateAgent(config: Config, configPath: string)
     }
     prompts.note(summaryLines.join("\n"), "Files created");
 
-    // Memory skill is always installed (bundled), so offer to create schedules
-    const createMemorySchedules = await prompts.confirm({
-      message: "Create automated memory management schedules? (Recommended)",
-      initialValue: true,
-    });
-
-    if (createMemorySchedules && !prompts.isCancel(createMemorySchedules)) {
-        try {
-          const os = await import("os");
-          const tasksDir = join(os.homedir(), ".turboclaw", "tasks");
-          const { mkdirSync, existsSync, writeFileSync } = await import("fs");
-          const yaml = await import("yaml");
-
-          // Ensure tasks directory exists
-          if (!existsSync(tasksDir)) {
-            mkdirSync(tasksDir, { recursive: true });
-          }
-
-          const scheduleNotes: string[] = [];
-
-          // Memory consolidation: one shared task for shared mode, per-agent for isolated
-          if (memoryMode === "shared") {
-            const sharedConsolidationFile = join(tasksDir, "shared-memory-consolidation.yaml");
-            if (!existsSync(sharedConsolidationFile)) {
-              const consolidationTask = {
-                name: "Shared Memory Consolidation",
-                schedule: "0 2 * * *", // 2am daily
-                action: {
-                  type: "agent-message",
-                  agent: id as string,
-                  message: "Use the turboclaw-memory skill with the --consolidate flag to consolidate daily logs into long-term memory",
-                },
-                enabled: true,
-              };
-              writeFileSync(sharedConsolidationFile, yaml.stringify(consolidationTask), "utf-8");
-              scheduleNotes.push("✓ Daily shared memory consolidation (2am)");
-            } else {
-              scheduleNotes.push("✓ Shared memory consolidation already scheduled (skipped)");
-            }
-          } else {
-            const consolidationTask = {
-              name: `${id} Memory Consolidation`,
-              schedule: "0 2 * * *", // 2am daily
-              action: {
-                type: "agent-message",
-                agent: id as string,
-                message: "memory --consolidate",
-              },
-              enabled: true,
-            };
-            const consolidationFile = join(tasksDir, `${id}-memory-consolidation.yaml`);
-            writeFileSync(consolidationFile, yaml.stringify(consolidationTask), "utf-8");
-            scheduleNotes.push("✓ Daily memory consolidation (2am)");
-          }
-
-          // Context clearing is always per-agent (clears agent conversation, not memory files)
-          const contextClearTask = {
-            name: `${id} Memory Context Clearing`,
-            schedule: "0 */6 * * *", // Every 6 hours
-            action: {
-              type: "agent-message",
-              agent: id as string,
-              message: "Use the turboclaw-memory skill with the --clear-context flag to clear conversation context",
-            },
-            enabled: true,
-          };
-          const contextClearFile = join(tasksDir, `${id}-memory-context-clearing.yaml`);
-          writeFileSync(contextClearFile, yaml.stringify(contextClearTask), "utf-8");
-          scheduleNotes.push("✓ Memory context clearing (every 6 hours)");
-
-          prompts.note(scheduleNotes.join("\n"), "Memory schedules created");
-        } catch (error) {
-          logger.warn("Failed to create memory schedules", { error });
-          // Don't fail agent creation if schedule creation fails
-        }
-    }
 
     prompts.outro(`Agent '${name}' created with ID: ${id}`);
   } catch (error) {
