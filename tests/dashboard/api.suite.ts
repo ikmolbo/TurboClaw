@@ -610,6 +610,17 @@ describe("goals", () => {
     expect((await call("GET", "goals/99")).status).toBe(400);
   });
 
+  test("how often a goal is reviewed can be changed", async () => {
+    const { id } = goals.add("sam", { agent: "sam", title: "Grow", review: 14 });
+    expect((await state()).goals[0]).toMatchObject({ reviewEvery: 14, nextReview: null });
+    expect((await call("PUT", `goals/${id}/review`, { days: 10 })).status).toBe(200);
+    expect((await state()).goals[0].reviewEvery).toBe(10);
+    expect((await call("PUT", `goals/${id}/review`, { days: "often" })).status).toBe(400);
+    expect((await call("PUT", `goals/${id}/review`, { days: null, askFirst: true })).status).toBe(200);
+    expect((await state()).goals[0].askFirst).toBe(true);
+    expect((await state()).goals[0].reviewEvery).toBeNull();
+  });
+
   test("a plan can be edited, but not over someone else's change, and finishing stops the job", async () => {
     const { id } = goals.add("sam", { agent: "sam", title: "Grow", plan: "A" });
     expect((await call("PUT", `goals/${id}/plan`, { plan: "B", why: "Better", before: "A" })).status).toBe(200);

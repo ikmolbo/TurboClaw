@@ -32,7 +32,7 @@ export async function setWake(tasksDir: string, goal: Goal, schedule: string, co
     action: {
       type: "agent-message",
       agent: goal.agent,
-      message: `Work on your goal G${goal.id} now. Your records above say where it stands. Do what is due, following the plan, and record each thing as you finish it. If what you've learned means the plan should change, change it and say why. Then reply with a short update for your person: what you did, with links, and anything you need from them.`,
+      message: `Work on your goal G${goal.id} now. Your records above say where it stands. Do what is due, following the plan, and record each thing as you finish it. Don't stop to ask unless you can't go on without an answer. Then reply with a short update for your person: what you did, with links, and what you changed.`,
       // Nothing to do costs nothing: the agent isn't woken
       condition: `turboclaw goal due G${goal.id}`,
       ...(agent.telegram && chat && { replyTo: String(chat) }),

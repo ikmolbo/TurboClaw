@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import Page from '#lib/app/Page.svelte';
+	import Pick from '#lib/app/Pick.svelte';
 	import Confirm from '#lib/app/Confirm.svelte';
 	import { agentName, api, change, live, showError, url, type GoalDetail, type Saved } from '#lib/app/live.svelte.js';
 	import { dayName, goalStatus, moment, progress, when } from '#lib/app/format.js';
@@ -42,6 +43,10 @@
 		if (await save(api('PUT', url('goals', id, 'plan'), { plan: editing.plan, why: editing.why, before: detail!.plan }), 'Plan saved')) editing.open = false;
 	}
 
+	const periods = [{ value: '1', label: 'Every day' }, { value: '7', label: 'Every week' }, { value: '10', label: 'Every 10 days' }, { value: '14', label: 'Every 2 weeks' }, { value: '30', label: 'Every month' }, { value: 'never', label: 'Never' }];
+	const reviewEvery = $derived(String(goal?.reviewEvery ?? 'never'));
+	const setReview = (value: string) => save(api('PUT', url('goals', id, 'review'), { days: value === 'never' ? null : Number(value) }), 'Review period saved');
+
 	type Task = GoalDetail['tasks'][number];
 	const repeats = (t: Task) => ({ day: 'Every day', weekday: 'Every weekday', week: 'Every week' })[t.every!] ?? `Every ${t.every!.split(',').join(', ')}`;
 	const about = (t: Task) => {
@@ -56,7 +61,7 @@
 	};
 	const open = $derived(detail?.tasks.filter((t) => t.status !== 'done' && t.status !== 'dropped') ?? []);
 	const done = $derived(detail?.log.filter((e) => e.kind === 'done') ?? []);
-	const kinds: Record<string, string> = { status: 'Status', plan: 'Plan changed', started: 'Started', done: 'Done', waiting: 'Needs an answer', answer: 'Answer', decision: 'Decision', note: 'Note', measure: 'Measured', auto: 'From TurboClaw' };
+	const kinds: Record<string, string> = { status: 'Status', plan: 'Plan changed', started: 'Started', done: 'Done', waiting: 'Needs an answer', answer: 'Answer', decision: 'Decision', note: 'Note', measure: 'Measured', review: 'Review', auto: 'From TurboClaw' };
 	const who = (by: string) => (by === 'person' ? 'You' : by === 'turboclaw' ? 'TurboClaw' : agentName(by));
 	const isAddress = (link: string) => /^https?:\/\//.test(link);
 </script>
@@ -94,6 +99,21 @@
 				{#if goal.outcome}<p>{goal.outcome}</p>{/if}
 				{#if goal.measure}<p class="text-muted-foreground">{goal.measure}: {goal.now ?? 'not measured yet'}{goal.target === null ? '' : `, target ${goal.target}`}{goal.first !== null && goal.first !== goal.now ? `, from ${goal.first}` : ''}</p>{/if}
 			</div>
+		{/if}
+
+		{#if goal.status !== 'done' && goal.status !== 'dropped'}
+			<Field.FieldGroup class="grid gap-4 md:grid-cols-2">
+			<Field.Field>
+				<Field.FieldLabel for="review">Review progress</Field.FieldLabel>
+				<Pick id="review" bind:value={() => reviewEvery, setReview} options={periods.some((p) => p.value === reviewEvery) ? periods : [...periods, { value: reviewEvery, label: `Every ${reviewEvery} days` }]} />
+				<Field.FieldDescription>{agentName(goal.agent)} checks what’s working.{goal.nextReview ? ` Next: ${dayName(goal.nextReview)}.` : ''}</Field.FieldDescription>
+			</Field.Field>
+			<Field.Field>
+				<Field.FieldLabel for="ask">When the plan should change</Field.FieldLabel>
+				<Pick id="ask" bind:value={() => (goal.askFirst ? 'ask' : 'self'), (v) => save(api('PUT', url('goals', id, 'review'), { askFirst: v === 'ask' }), 'Saved')} options={[{ value: 'self', label: 'Change it and carry on' }, { value: 'ask', label: 'Ask me first' }]} />
+				<Field.FieldDescription>It’s told not to change your aim or end date by itself.</Field.FieldDescription>
+			</Field.Field>
+			</Field.FieldGroup>
 		{/if}
 
 		{#if !detail}<p class="text-muted-foreground text-sm">Loading…</p>{:else}

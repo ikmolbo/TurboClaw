@@ -41,6 +41,10 @@ const SCHEMA = `
   CREATE INDEX log_by_task ON log(task_id, kind);
 `;
 
+/** What each version of the database added, in order. Never change one: add another. */
+const VERSIONS = [SCHEMA, "ALTER TABLE goals ADD COLUMN review_every INTEGER DEFAULT 7; ALTER TABLE goals ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0"];
+export const DEFAULT_REVIEW = 7;
+
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const asDate = (day: string) => new Date(`${day}T12:00:00Z`);
 const addDays = (day: string, n: number) => new Date(asDate(day).getTime() + n * 86_400_000).toISOString().slice(0, 10);
@@ -49,6 +53,7 @@ const monday = (day: string) => addDays(day, -((asDate(day).getUTCDay() + 6) % 7
 const isDay = (text: string) => /^\d{4}-\d{2}-\d{2}$/.test(text) && !isNaN(asDate(text).getTime()) && asDate(text).toISOString().slice(0, 10) === text;
 /** "Mon 28 Dec" */
 export const shortDay = (day: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(asDate(day)).replace(",", "");
+export const every = (days: number | null) => (!days ? "never" : days === 1 ? "every day" : `every ${days} days`);
 const oneLine = (text: string, max: number) => {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
@@ -80,11 +85,9 @@ export class Goals {
     fs.chmodSync(this.file, 0o600);
     db.transaction(() => {
       const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
-      if (user_version > 1) throw new GoalError("The goals were saved by a newer version of TurboClaw. Update it first.");
-      if (user_version === 0) {
-        db.run(SCHEMA);
-        db.run("PRAGMA user_version = 1");
-      }
+      if (user_version > VERSIONS.length) throw new GoalError("The goals were saved by a newer version of TurboClaw. Update it first.");
+      for (const sql of VERSIONS.slice(user_version)) db.run(sql);
+      if (user_version < VERSIONS.length) db.run(`PRAGMA user_version = ${VERSIONS.length}`);
     }).immediate();
     return db;
   }
@@ -193,6 +196,14 @@ export class Goals {
     return { isDoneNow, isDueNow, done: doneOn.length, missed: Math.max(0, before.length - doneBefore), left: left === null ? null : Math.max(0, left) };
   }
 
+  /** The day the next review is due, or null if there won't be one. */
+  nextReview(goal: Goal): string | null {
+    if (!goal.review_every || goal.status !== "active") return null;
+    const next = addDays(this.entries(goal.id, ["review"], 1)[0]?.day ?? goal.start, goal.review_every);
+    // At the end it's time to say how the whole thing went instead
+    return goal.due && next >= goal.due ? null : next;
+  }
+
   /** What there is for this agent to do now: started, due, not dated, or not yet done this time round. */
   private ready(goal: Goal, agent: string): GoalTask[] {
     const today = this.today();
@@ -211,6 +222,8 @@ export class Goals {
     const goal = this.goal(id);
     if (goal.status !== "active") return false;
     if (goal.due && this.today() > goal.due) return true; // Time to say how it went
+    const review = this.nextReview(goal);
+    if (review && review <= this.today()) return true;
     const open = this.tasks(id).filter((t) => t.status !== "done" && t.status !== "dropped");
     return !open.length || this.ready(goal, goal.agent).length > 0;
   }
@@ -223,15 +236,22 @@ export class Goals {
     return text;
   }
 
-  add(by: string, input: { agent: string; title: string; outcome?: string; start?: string; due?: string; plan?: string; measure?: string; target?: number }): Goal {
+  private reviewDays(days: number | null | undefined): number | null {
+    if (days === null || days === undefined || days === 0) return null;
+    if (!Number.isInteger(days) || days < 1 || days > 365) throw new GoalError("Review it every 1 to 365 days, or never.");
+    return days;
+  }
+
+  add(by: string, input: { agent: string; title: string; outcome?: string; start?: string; due?: string; plan?: string; measure?: string; target?: number; review?: number | null; askFirst?: boolean }): Goal {
     if (!input.title.trim()) throw new GoalError("Give the goal a title.");
     const start = this.day(input.start, "the start") ?? this.today();
     const due = this.day(input.due, "the end");
     if (due && due < start) throw new GoalError("It ends before it starts.");
     if (input.target !== undefined && !input.measure) throw new GoalError("Say what the target measures, with --measure.");
+    const review = this.reviewDays(input.review === undefined ? DEFAULT_REVIEW : input.review);
     return this.change((db) => {
-      const { id } = db.query("INSERT INTO goals (agent, title, outcome, status, start, due, plan, measure, target) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?) RETURNING id")
-        .get(input.agent, input.title.trim(), input.outcome?.trim() ?? "", start, due, input.plan?.trim() ?? "", input.measure?.trim() || null, input.target ?? null) as { id: number };
+      const { id } = db.query("INSERT INTO goals (agent, title, outcome, status, start, due, plan, measure, target, review_every, ask_first) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+        .get(input.agent, input.title.trim(), input.outcome?.trim() ?? "", start, due, input.plan?.trim() ?? "", input.measure?.trim() || null, input.target ?? null, review, input.askFirst ? 1 : 0) as { id: number };
       this.log(db, { goal: id, by, kind: "status", text: "draft" });
       return this.goal(id);
     });
@@ -250,17 +270,19 @@ export class Goals {
     });
   }
 
-  edit(by: string, id: number, input: { title?: string; outcome?: string; due?: string; measure?: string; target?: number }, why = ""): Goal {
+  edit(by: string, id: number, input: { title?: string; outcome?: string; due?: string; measure?: string; target?: number; review?: number | null; askFirst?: boolean }, why = ""): Goal {
     const goal = this.goal(id);
     const next = {
       title: input.title?.trim() || goal.title, outcome: input.outcome?.trim() ?? goal.outcome, due: input.due === undefined ? goal.due : this.day(input.due, "the end"),
       measure: input.measure?.trim() ?? goal.measure, target: input.target ?? goal.target,
+      review_every: input.review === undefined ? goal.review_every : this.reviewDays(input.review),
+      ask_first: input.askFirst === undefined ? goal.ask_first : input.askFirst ? 1 : 0,
     };
     const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => next[k] !== goal[k]);
     if (!changed.length) return goal;
     return this.change((db) => {
-      db.query("UPDATE goals SET title = ?, outcome = ?, due = ?, measure = ?, target = ? WHERE id = ?").run(next.title, next.outcome, next.due, next.measure, next.target, id);
-      this.log(db, { goal: id, by, kind: "decision", text: `Changed ${changed.map((k) => `${k} from “${goal[k] ?? "none"}” to “${next[k] ?? "none"}”`).join(", ")}${why ? `: ${why}` : ""}` });
+      db.query("UPDATE goals SET title = ?, outcome = ?, due = ?, measure = ?, target = ?, review_every = ?, ask_first = ? WHERE id = ?").run(next.title, next.outcome, next.due, next.measure, next.target, next.review_every, next.ask_first, id);
+      this.log(db, { goal: id, by, kind: "decision", text: `Changed ${changed.map((k) => (k === "ask_first" ? `who decides on the plan: ${next[k] ? "the person has to agree changes first" : "the agent can change it itself"}` : k === "review_every" ? `reviews from ${every(goal[k])} to ${every(next[k])}` : `${k} from “${goal[k] ?? "none"}” to “${next[k] ?? "none"}”`)).join(", ")}${why ? `: ${why}` : ""}` });
       return this.goal(id);
     });
   }
@@ -365,6 +387,13 @@ export class Goals {
     this.change((db) => this.log(db, { goal: goalId, by, kind, text }));
   }
 
+  /** Records a review, which sets when the next one is due. */
+  reviewed(by: string, goalId: number, findings: string): void {
+    if (!findings.trim()) throw new GoalError("Say what you found, and what you changed because of it.");
+    this.goal(goalId);
+    this.change((db) => this.log(db, { goal: goalId, by, kind: "review", text: findings }));
+  }
+
   measured(by: string, goalId: number, value: number, text = ""): void {
     const goal = this.goal(goalId);
     if (!goal.measure) throw new GoalError(`G${goalId} has no measure. Give it one with: turboclaw goal edit G${goalId} --measure "…"`);
@@ -448,10 +477,24 @@ export class Goals {
       const [now, first] = [readings[0], readings.at(-1)];
       lines.push(`Measure: ${goal.measure}${goal.target === null ? "" : `, target ${goal.target}`}. ${now ? `Latest ${now.value} on ${shortDay(now.day)}${first && first !== now ? `, from ${first.value} on ${shortDay(first.day)}` : ""}` : "Not measured yet"}. Record it with: turboclaw goal measure G${goal.id} <number>`);
     }
+    if (goal.agent === agent) {
+      lines.push(goal.ask_first
+        ? "Your person has to agree changes to the plan before you make them."
+        : "The plan and tasks are yours to change whenever it helps: do it, record why and carry on, without asking. The aim and end date aren't, and your own instructions still say what else needs asking about.");
+    }
     if (goal.plan) {
       const max = Math.max(800, Math.floor(3000 / goals));
       lines.push(goal.plan.length > max ? `Plan (the start of it: turboclaw goal show G${goal.id} has the rest):\n${goal.plan.slice(0, max)}…` : `Plan:\n${goal.plan}`);
     } else if (goal.agent === agent) lines.push(`There is no plan yet. Write one, and agree it with your person: turboclaw goal plan G${goal.id} --file <file> --why "first plan"`);
+
+    const review = this.nextReview(goal);
+    const [reviewed] = this.entries(goal.id, ["review"], 1);
+    if (review && goal.agent === agent) {
+      lines.push(review <= today
+        ? `REVIEW DUE (${every(goal.review_every)}). Before anything else, step back and compare the results with the aim: what worked, what didn't, and is the measure moving? ${goal.ask_first ? "Keep to the plan for now. If it should change, add a task for your person to agree the change, and set it waiting with what you suggest and why. Then" : "Change the plan and the tasks to suit, yourself, now. Then"}: turboclaw goal review G${goal.id} "what you found and what you ${goal.ask_first ? "suggest" : "changed"}", line up tasks to last until the next review, and carry on with the day's work`
+        : `Next review: ${shortDay(review)}`);
+    }
+    if (reviewed) lines.push(`Last review, ${shortDay(reviewed.day)}: ${oneLine(reviewed.text, 600)}`);
 
     const open = this.tasks(goal.id).filter((t) => t.status !== "done" && t.status !== "dropped");
     const mine = open.filter((t) => t.agent === agent);
@@ -476,7 +519,12 @@ export class Goals {
     list("Later", todo.filter((t) => t.due && t.due > today).map((t) => `${describe(t)}, ${shortDay(t.due!)}`), 5);
     list("Waiting, so leave these unless you have the answer", mine.filter((t) => t.status === "waiting").map((t) => describe(t) + said(t)));
     list("Other agents are doing", open.filter((t) => t.agent !== agent).map((t) => `${describe(t)}: ${t.agent}, ${t.status}`), 5);
-    if (!open.length) lines.push("No tasks are left. Add the next ones from the plan, or finish the goal.");
+    const isOver = goal.due !== null && today >= goal.due;
+    if (goal.agent === agent && !isOver && !once.some((t) => t.status === "todo" || t.status === "doing")) {
+      lines.push(routines.length
+        ? `NOTHING IS LINED UP for the regular work. Before today's, decide what it will be each time for the next week, going by the aim, the plan and what has done well, and without repeating what's finished. Add each as a task of its own, with no --every: turboclaw task add G${goal.id} "the topic or step". Then do the first. Only skip this if the regular work is the same every time.`
+        : `NOTHING IS LINED UP. Work out what comes next from the aim, the plan and what has done well, and add the next week or so of tasks: turboclaw task add G${goal.id} "…". Then do the first.`);
+    }
 
     const entry = (e: LogEntry) => `${shortDay(e.day)}${e.by === agent ? "" : ` (${e.by})`}: ${oneLine(e.text, 300)}${e.link ? ` ${e.link}` : ""}`;
     const done = this.entries(goal.id, ["done"]);

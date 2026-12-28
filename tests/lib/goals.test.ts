@@ -111,6 +111,58 @@ describe("whether to wake the agent", () => {
   });
 });
 
+describe("reviews", () => {
+  test("come round as often as they're set to, until the end", () => {
+    const { id } = make();
+    goals.addTask("roger", id, { title: "Later", due: "2027-01-28" });
+    expect(goals.nextReview(goals.goal(id))).toBe("2027-01-11");
+    expect(goals.hasWork(id)).toBe(false);
+    expect(goals.brief("roger")).toContain("Next review: Mon 11 Jan");
+
+    on("2027-01-12"); // A day late, and worth waking for by itself
+    expect(goals.hasWork(id)).toBe(true);
+    expect(goals.brief("roger")).toContain("REVIEW DUE (every 7 days)");
+    goals.reviewed("roger", id, "Short ones do best, so more of those");
+    expect(goals.hasWork(id)).toBe(false);
+    expect(goals.brief("roger")).toContain("Last review, Tue 12 Jan: Short ones do best");
+    expect(goals.nextReview(goals.goal(id))).toBe("2027-01-19");
+
+    expect(goals.briefFor("roger", "s1")).toContain("G1");
+    goals.edit("person", id, { review: 10 });
+    expect(goals.nextReview(goals.goal(id))).toBe("2027-01-22");
+    expect(goals.briefFor("roger", "s1")).toContain("Changed reviews from every 7 days to every 10 days");
+    goals.edit("person", id, { review: 30 });
+    expect(goals.nextReview(goals.goal(id))).toBeNull(); // It'll be over by then
+    goals.edit("person", id, { review: null });
+    on("2027-01-27");
+    expect(goals.hasWork(id)).toBe(false);
+    expect(() => goals.edit("person", id, { review: 1.5 })).toThrow("1 to 365");
+  });
+
+  test("the agent changes the plan itself, unless it's told to ask", () => {
+    const { id } = make({ plan: "Daily" });
+    on("2027-01-11");
+    expect(goals.brief("roger")).toContain("yours to change");
+    expect(goals.brief("roger")).toContain("Change the plan and the tasks to suit, yourself, now");
+    goals.edit("person", id, { askFirst: true });
+    expect(goals.brief("roger")).toContain("has to agree changes");
+    expect(goals.brief("roger")).toContain("Keep to the plan for now");
+    expect(goals.brief("roger")).not.toContain("yours to change");
+  });
+
+  test("a database from before there were reviews gets them", async () => {
+    make();
+    goals.close();
+    const { Database } = await import("bun:sqlite");
+    const db = new Database(file());
+    db.run("ALTER TABLE goals DROP COLUMN review_every");
+    db.run("ALTER TABLE goals DROP COLUMN ask_first");
+    db.run("PRAGMA user_version = 1");
+    db.close();
+    expect(goals.goal(1)).toMatchObject({ title: "Grow", review_every: 7, ask_first: 0 });
+  });
+});
+
 describe("the brief", () => {
   test("says where things stand and what's next", () => {
     const { id } = make({ outcome: "More readers", plan: "One article a day", measure: "visits", target: 500 });
@@ -148,7 +200,7 @@ describe("the brief", () => {
         goals.note("roger", id, "note ".repeat(300));
       }
     }
-    expect(goals.brief("roger")!.length).toBeLessThan(25_000);
+    expect(goals.brief("roger")!.length).toBeLessThan(27_000);
     expect(goals.brief("roger")).toContain("and 45 more");
   });
 
@@ -165,6 +217,17 @@ describe("the brief", () => {
     expect(goals.briefFor("roger", "s1")).toBeNull();
     on("2027-01-05");
     expect(goals.briefFor("roger", "s1")).toContain("Day 2");
+  });
+
+  test("says to line up more when the list runs out", () => {
+    const { id } = make({ due: undefined });
+    goals.addTask("roger", id, { title: "Publish an article", every: "day" });
+    const topic = goals.addTask("roger", id, { title: "Article: parish registers" });
+    expect(goals.brief("roger")).not.toContain("NOTHING IS LINED UP");
+    goals.finishTask("roger", topic.id, "Published");
+    on("2027-06-01"); // With no end date, it goes on for ever
+    expect(goals.hasWork(id)).toBe(true);
+    expect(goals.brief("roger")).toContain("NOTHING IS LINED UP for the regular work");
   });
 
   test("says not to start on a draft", () => {

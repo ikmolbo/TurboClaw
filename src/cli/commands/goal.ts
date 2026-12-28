@@ -3,7 +3,7 @@ import os from "os";
 import path from "path";
 import { parseArgs } from "util";
 import { loadConfig, type Config } from "../../config/index";
-import { GoalError, Goals, goalsFile, shortDay, type Goal, type GoalStatus, type GoalTask, type LogEntry } from "../../lib/goals";
+import { GoalError, Goals, every, goalsFile, shortDay, type Goal, type GoalStatus, type GoalTask, type LogEntry } from "../../lib/goals";
 import { readWake, removeWake, setWake } from "../../lib/goal-wake";
 
 const HELP = `Goals: work that goes on for days or weeks
@@ -22,7 +22,11 @@ Setting one up
        turboclaw task add G1 "Article: reading old parish registers"
        turboclaw task add G1 "Check rankings and adjust the plan" --every fri
      When a regular task uses up one from the list, mark both as done.
-  3. Show your person the plan. Only when they agree:
+     You'll be told to review progress every 7 days. If your person wants it more or less
+     often, or the goal is short, set it: --review day, week, month, never or a number of days.
+     After that you change the plan yourself as you learn. If your person wants to agree
+     changes first, add --ask yes.
+  3. Show your person the plan. When they agree, or if they've told you to go ahead:
        turboclaw goal start G1
        turboclaw goal wake G1 "0 9 * * 1-5"        you'll be woken then if there's work due
 
@@ -31,10 +35,11 @@ Goals
   goal show G1                           the whole plan, tasks and history
   goal results G1                        everything finished so far
   goal search <words>                    find anything done or decided, in any goal
-  goal add <title> [--agent id] [--outcome] [--start] [--due] [--measure] [--target] [--plan-file]
-  goal edit G1 [--title] [--outcome] [--due] [--measure] [--target] [--why]
+  goal add <title> [--agent id] [--outcome] [--start] [--due] [--measure] [--target] [--review] [--ask yes|no] [--plan-file]
+  goal edit G1 [--title] [--outcome] [--due] [--measure] [--target] [--review] [--ask yes|no] [--why]
   goal plan G1 --file plan.md --why "…"  replace the plan. The old one is kept
   goal log G1 "…" [--decision]           what the next session should know
+  goal review G1 "…"                     what a review found, and what you changed
   goal measure G1 142 ["…"]              record how it's going
   goal wake G1 "0 9 * * 1-5"             when to work on it (or: off)
   goal start | pause | done | drop G1 ["why, or how it went"]
@@ -52,7 +57,7 @@ Tasks
 Dates are YYYY-MM-DD. For a file, - means standard input.`;
 
 const OPTIONS = Object.fromEntries(
-  ["agent", "outcome", "start", "due", "measure", "target", "plan-file", "title", "why", "file", "every", "details", "for", "link"].map((name) => [name, { type: "string" as const }])
+  ["agent", "outcome", "start", "due", "measure", "target", "plan-file", "title", "why", "file", "review", "ask", "every", "details", "for", "link"].map((name) => [name, { type: "string" as const }])
 );
 
 function idOf(text: string | undefined, letter: "G" | "T"): number {
@@ -68,6 +73,18 @@ const number = (text: string | undefined) => {
   if (!text.trim() || !Number.isFinite(value)) throw new GoalError(`“${text}” isn't a number.`);
   return value;
 };
+
+const PERIODS: Record<string, number | null> = { never: null, day: 1, week: 7, month: 30 };
+/** Undefined when it wasn't given, and null for never. */
+function reviewDays(text: string | undefined): number | null | undefined {
+  if (text === undefined) return undefined;
+  return Object.hasOwn(PERIODS, text) ? PERIODS[text]! : number(text) || null;
+}
+
+function yesOrNo(text: string | undefined): boolean | undefined {
+  if (text !== undefined && text !== "yes" && text !== "no") throw new GoalError("Use --ask yes, or --ask no.");
+  return text === undefined ? undefined : text === "yes";
+}
 
 function taskLine(goals: Goals, goal: Goal, t: GoalTask): string {
   const p = t.every ? goals.routine(t, goal) : null;
@@ -103,7 +120,7 @@ async function goalCommand(goals: Goals, by: string, args: string[], flags: Reco
       const planFile = flag("plan-file");
       const goal = goals.add(by, {
         agent, title: [first, ...rest].filter(Boolean).join(" "), outcome: flag("outcome"), start: flag("start"), due: flag("due"),
-        measure: flag("measure"), target: number(flag("target")), plan: planFile ? readText(planFile) : undefined,
+        measure: flag("measure"), target: number(flag("target")), review: reviewDays(flag("review")), askFirst: yesOrNo(flag("ask")), plan: planFile ? readText(planFile) : undefined,
       });
       console.log(`Added G${goal.id} as a draft. Add its tasks, agree the plan with your person, then: turboclaw goal start G${goal.id}`);
       return 0;
@@ -111,7 +128,7 @@ async function goalCommand(goals: Goals, by: string, args: string[], flags: Reco
     case "show": {
       const goal = goals.goal(idOf(first, "G"));
       const wake = await readWake(tasksDir, goal.id);
-      console.log(`G${goal.id} [${goal.status}] ${goal.title}\nAgent: ${goal.agent}\nFrom ${goal.start}${goal.due ? ` to ${goal.due}` : ", no end date"}\nWorks on it: ${wake?.enabled ? `${wake.schedule} (${config.timezone})` : "only when asked"}`);
+      console.log(`G${goal.id} [${goal.status}] ${goal.title}\nAgent: ${goal.agent}\nFrom ${goal.start}${goal.due ? ` to ${goal.due}` : ", no end date"}\nWorks on it: ${wake?.enabled ? `${wake.schedule} (${config.timezone})` : "only when asked"}\nReviewed: ${every(goal.review_every)}${goals.nextReview(goal) ? `, next on ${goals.nextReview(goal)}` : ""}\nPlan changes: ${goal.ask_first ? "agreed with the person first" : "made by the agent itself"}`);
       if (goal.outcome) console.log(`Aim: ${goal.outcome}`);
       if (goal.measure) console.log(`Measure: ${goal.measure}${goal.target === null ? "" : `, target ${goal.target}`}`);
       console.log(`\nPlan\n${goal.plan || "  None yet"}\n\nTasks`);
@@ -133,7 +150,7 @@ async function goalCommand(goals: Goals, by: string, args: string[], flags: Reco
       return 0;
     }
     case "edit": {
-      const goal = goals.edit(by, idOf(first, "G"), { title: flag("title"), outcome: flag("outcome"), due: flag("due"), measure: flag("measure"), target: number(flag("target")) }, flag("why"));
+      const goal = goals.edit(by, idOf(first, "G"), { title: flag("title"), outcome: flag("outcome"), due: flag("due"), measure: flag("measure"), target: number(flag("target")), review: reviewDays(flag("review")), askFirst: yesOrNo(flag("ask")) }, flag("why"));
       console.log(`G${goal.id} changed.`);
       return 0;
     }
@@ -153,6 +170,13 @@ async function goalCommand(goals: Goals, by: string, args: string[], flags: Reco
       goals.note(by, idOf(first, "G"), text, flags.decision ? "decision" : "note");
       console.log("Recorded.");
       return 0;
+    case "review": {
+      const goal = goals.goal(idOf(first, "G"));
+      goals.reviewed(by, goal.id, text);
+      const next = goals.nextReview(goal);
+      console.log(`Recorded.${next ? ` The next review is on ${shortDay(next)}.` : ""}`);
+      return 0;
+    }
     case "measure": {
       const value = number(rest[0]);
       if (value === undefined) throw new GoalError("Give a number.");

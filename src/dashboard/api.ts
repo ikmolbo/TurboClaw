@@ -126,6 +126,10 @@ export class Api {
       case "GET goals/*": return this.goal(Number(id));
       case "PUT goals/*/status": return this.setGoalStatus(Number(id), text(body.status));
       case "PUT goals/*/plan": return this.goalChange(() => this.options.goals.setPlan("person", Number(id), text(body.plan), text(body.why) || "Changed in the dashboard", text(body.before)));
+      case "PUT goals/*/review": return this.goalChange(() => void this.options.goals.edit("person", Number(id), {
+        ...(body.days !== undefined && { review: body.days === null ? null : Number(body.days) }),
+        ...(typeof body.askFirst === "boolean" && { askFirst: body.askFirst }),
+      }));
       case "POST goal-tasks/*/answer": return this.goalChange(() => this.options.goals.answerTask("person", Number(id), text(body.answer)));
 
       case "POST jobs": return this.saveJob(null, body);
@@ -328,6 +332,7 @@ export class Api {
           id: g.id, agent: g.agent, title: g.title, outcome: g.outcome, status: g.status, start: g.start, due: g.due, measure: g.measure, target: g.target,
           now: readings[0]?.value ?? null, first: readings.at(-1)?.value ?? null, done: goals.entries(g.id, ["done"], 10_000).length, open: open.length,
           waiting: open.filter((t) => t.status === "waiting").map((t) => ({ id: t.id, title: t.title, reason: goals.lastSaid(t)?.text ?? "" })),
+          reviewEvery: g.review_every, nextReview: goals.nextReview(g), askFirst: g.ask_first === 1,
           wake: job?.enabled ? job.schedule : null,
         };
       });

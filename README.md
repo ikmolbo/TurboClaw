@@ -345,7 +345,7 @@ See `skills/README.md` for adding custom skills.
 
 For work that goes on for days or weeks, such as following a marketing plan, an agent keeps a goal: its aim, its plan, its tasks and everything done so far. Tell an agent what you want to achieve and ask it to set up a goal. It writes a plan for you to agree to, and is then woken on a schedule to work on it.
 
-An agent forgets everything between sessions, so TurboClaw tells it where its goals stand each time one starts: how far through it is, what's due, what was missed, what it's waiting for, what has been finished and what was decided. This is worked out from the records each time, so it doesn't rely on the agent having kept its notes in order. If a session ends without recording anything, TurboClaw leaves a note for the next one.
+An agent forgets everything between sessions, so TurboClaw tells it where its goals stand each time one starts: how far through it is, what's due, what was missed, what it's waiting for, what has been finished and what was decided. It's also told to review its progress and adjust the plan: every week, unless you or the agent choose otherwise. It makes those changes itself and carries on, or asks first, as you choose for each goal. This is worked out from the records each time, so it doesn't rely on the agent having kept its notes in order. If a session ends without recording anything, TurboClaw leaves a note for the next one.
 
 ```bash
 turboclaw goal                 # everyone's goals

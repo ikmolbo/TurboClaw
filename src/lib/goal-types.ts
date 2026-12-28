@@ -5,7 +5,7 @@
 export type GoalStatus = "draft" | "active" | "paused" | "done" | "dropped";
 export type TaskStatus = "todo" | "doing" | "waiting" | "done" | "dropped";
 /** What an entry in the log says. "auto" ones are written by TurboClaw itself. */
-export type LogKind = "status" | "plan" | "started" | "done" | "waiting" | "answer" | "decision" | "note" | "measure" | "auto";
+export type LogKind = "status" | "plan" | "started" | "done" | "waiting" | "answer" | "decision" | "note" | "measure" | "review" | "auto";
 
 export interface Goal {
   id: number;
@@ -21,6 +21,10 @@ export interface Goal {
   /** What is counted to see whether it's working, such as "sign-ups a week". */
   measure: string | null;
   target: number | null;
+  /** How many days between reviews of how it's going. Null for none. */
+  review_every: number | null;
+  /** 1 if changes to the plan have to be agreed first. 0 if the agent makes them itself. */
+  ask_first: number;
 }
 
 export interface GoalTask {

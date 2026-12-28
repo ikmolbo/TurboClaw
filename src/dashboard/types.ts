@@ -191,6 +191,11 @@ export interface Goal {
   open: number;
   /** Tasks that need an answer, with why. */
   waiting: { id: number; title: string; reason: string }[];
+  /** Days between reviews, or null for none, and the day the next is due. */
+  reviewEvery: number | null;
+  nextReview: string | null;
+  /** Changes to the plan have to be agreed first. */
+  askFirst: boolean;
   /** When the agent works on it, as a cron schedule. Null for only when asked. */
   wake: string | null;
 }

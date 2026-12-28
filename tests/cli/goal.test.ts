@@ -27,7 +27,7 @@ afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
 test("an agent sets up a goal, works on it and finishes it", async () => {
   fs.writeFileSync(path.join(home, "plan.md"), "One article a day");
-  const added = await turboclaw(["goal", "add", "Grow", "traffic", "--due", "2099-01-31", "--plan-file", path.join(home, "plan.md")], "roger");
+  const added = await turboclaw(["goal", "add", "Grow", "traffic", "--due", "2099-01-31", "--review", "month", "--plan-file", path.join(home, "plan.md")], "roger");
   expect(added.out).toContain("Added G1 as a draft");
   await turboclaw(["task", "add", "G1", "Write an article", "--every", "day"], "roger");
 
@@ -48,6 +48,10 @@ test("an agent sets up a goal, works on it and finishes it", async () => {
   expect((await turboclaw(["task", "show", "T1"], "roger")).out).toContain("Write an article (every day, 1 done)");
   expect((await turboclaw(["goal", "brief"], "roger")).out).toContain("One article a day");
   expect((await turboclaw(["goal"], "sam")).out).toContain("G1 [active] Grow traffic — roger");
+
+  await turboclaw(["goal", "edit", "G1", "--review", "10"], "roger");
+  expect((await turboclaw(["goal", "show", "G1"])).out).toContain("Reviewed: every 10 days, next on");
+  expect((await turboclaw(["goal", "review", "G1", "Going", "well"], "roger")).out).toContain("The next review is on");
 
   await turboclaw(["goal", "done", "G1", "It worked"], "roger");
   expect(fs.existsSync(job)).toBe(false);
