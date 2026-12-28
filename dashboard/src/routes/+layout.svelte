@@ -13,6 +13,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
+	import PlanUsage from '#lib/app/PlanUsage.svelte';
 	import AppSidebar from '#lib/components/app-sidebar.svelte';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { SunMoonIcon } from '@hugeicons/core-free-icons';
@@ -55,8 +56,10 @@
 						<Breadcrumb.Item><Breadcrumb.Page>{here}</Breadcrumb.Page></Breadcrumb.Item>
 					</Breadcrumb.List>
 				</Breadcrumb.Root>
-				{#if live.offline || live.restarting}<span class="text-muted-foreground ms-auto text-sm" role="status">{live.restarting ? 'Restarting…' : 'Can’t reach TurboClaw. Trying again…'}</span>{/if}
-				<Button class={live.offline || live.restarting ? '' : 'ms-auto'} variant="ghost" size="icon" aria-label="Switch between light and dark" onclick={toggleMode}><HugeiconsIcon icon={SunMoonIcon} strokeWidth={2} /></Button>
+				<div class="ms-auto flex items-center gap-3">
+					{#if live.offline || live.restarting}<span class="text-muted-foreground text-sm" role="status">{live.restarting ? 'Restarting…' : 'Can’t reach TurboClaw. Trying again…'}</span>{:else}<PlanUsage />{/if}
+					<Button variant="ghost" size="icon" aria-label="Switch between light and dark" onclick={toggleMode}><HugeiconsIcon icon={SunMoonIcon} strokeWidth={2} /></Button>
+				</div>
 			</header>
 			{@render children()}
 		</Sidebar.Inset>
